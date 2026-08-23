@@ -1,0 +1,16 @@
+{
+  "name": "Layher Streaming",
+  "short_name": "Layher TV",
+  "description": "The Layher family streaming HQ — who owns what, what it costs, and how to log in.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0c111d",
+  "theme_color": "#0c111d",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

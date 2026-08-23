@@ -1,0 +1,215 @@
+// Storage layer for Layher Streaming.
+//
+// Two backends behind one interface:
+//   • Firebase (Google sign-in + Firestore, family-wide sync) when
+//     firebase-config.js has a real config.
+//   • localStorage "preview mode" when it doesn't — so the app is fully
+//     usable before Firebase is set up, and nothing here breaks offline.
+
+import { firebaseConfig } from './firebase-config.js';
+
+const LS_KEY = 'layher-streaming/subscriptions';
+const SDK = 'https://www.gstatic.com/firebasejs/12.1.0';
+
+export async function createStore(handlers) {
+  if (firebaseConfig && firebaseConfig.apiKey) {
+    try {
+      return await createFirebaseStore(firebaseConfig, handlers);
+    } catch (err) {
+      console.error('Firebase failed to initialize — falling back to preview mode.', err);
+      return createLocalStore(handlers, 'Firebase failed to load, running in preview mode');
+    }
+  }
+  return createLocalStore(handlers, null);
+}
+
+/* ───────────────────────── localStorage backend ───────────────────────── */
+
+function createLocalStore({ onAuth, onAccess, onSubs, onAllowlist }, warning) {
+  const read = () => {
+    try { return JSON.parse(localStorage.getItem(LS_KEY)) || {}; }
+    catch { return {}; }
+  };
+  const write = (subs) => {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(subs)); }
+    catch (err) { console.warn('Could not save locally', err); }
+  };
+
+  let subs = read();
+
+  queueMicrotask(() => {
+    onAuth({ name: 'Preview', email: null, photo: null });
+    onAccess('ok');
+    onSubs(subs);
+    onAllowlist([]);
+  });
+
+  // Keep multiple open tabs in sync.
+  window.addEventListener('storage', (e) => {
+    if (e.key === LS_KEY) { subs = read(); onSubs(subs); }
+  });
+
+  return {
+    mode: 'local',
+    warning,
+    async signIn() {},
+    async signOutUser() {},
+    async recheckAccess() {},
+    async saveSubscription(id, data) {
+      subs = { ...subs, [id]: { ...data, updatedAt: Date.now(), updatedBy: 'this device' } };
+      write(subs);
+      onSubs(subs);
+    },
+    async deleteSubscription(id) {
+      subs = { ...subs };
+      delete subs[id];
+      write(subs);
+      onSubs(subs);
+    },
+    async addFamilyEmail() { throw new Error('Family access works once Firebase is set up.'); },
+    async removeFamilyEmail() { throw new Error('Family access works once Firebase is set up.'); },
+  };
+}
+
+/* ─────────────────────────── Firebase backend ─────────────────────────── */
+
+async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowlist }) {
+  const [{ initializeApp }, authMod, fsMod] = await Promise.all([
+    import(`${SDK}/firebase-app.js`),
+    import(`${SDK}/firebase-auth.js`),
+    import(`${SDK}/firebase-firestore.js`),
+  ]);
+  const {
+    getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect,
+    getRedirectResult, onAuthStateChanged, signOut,
+  } = authMod;
+  const {
+    getFirestore, collection, doc, setDoc, deleteDoc,
+    onSnapshot, getDoc, serverTimestamp,
+  } = fsMod;
+
+  const app = initializeApp(config);
+  const auth = getAuth(app);
+  const db = getFirestore(app);
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+
+  let unsubSubs = null;
+  let unsubAllow = null;
+
+  const stopWatches = () => {
+    if (unsubSubs) unsubSubs();
+    if (unsubAllow) unsubAllow();
+    unsubSubs = unsubAllow = null;
+  };
+
+  const startWatches = () => {
+    stopWatches();
+    unsubSubs = onSnapshot(
+      collection(db, 'subscriptions'),
+      (snap) => {
+        const subs = {};
+        snap.forEach((d) => { subs[d.id] = d.data(); });
+        onSubs(subs);
+      },
+      (err) => {
+        console.error('subscriptions watch failed', err);
+        onAccess(err.code === 'permission-denied' ? 'pending' : 'error');
+      }
+    );
+    unsubAllow = onSnapshot(
+      collection(db, 'allowlist'),
+      (snap) => {
+        const list = [];
+        snap.forEach((d) => list.push({ email: d.id, ...d.data() }));
+        list.sort((a, b) => a.email.localeCompare(b.email));
+        onAllowlist(list);
+      },
+      (err) => console.warn('allowlist watch failed', err)
+    );
+  };
+
+  const checkAccess = async (user) => {
+    onAccess('loading');
+    try {
+      const email = (user.email || '').toLowerCase();
+      if (!email) { onAccess('pending'); return; }
+      const snap = await getDoc(doc(db, 'allowlist', email));
+      if (snap.exists()) {
+        onAccess('ok');
+        startWatches();
+      } else {
+        onAccess('pending');
+      }
+    } catch (err) {
+      console.error('access check failed', err);
+      onAccess(err.code === 'permission-denied' ? 'pending' : 'error');
+    }
+  };
+
+  // Complete a redirect-based sign-in if one is in flight (iOS popup fallback).
+  getRedirectResult(auth).catch((err) => console.warn('redirect sign-in', err));
+
+  onAuthStateChanged(auth, (user) => {
+    stopWatches();
+    if (!user) {
+      onAuth(null);
+      onAccess('signedout');
+      return;
+    }
+    onAuth({ name: user.displayName, email: user.email, photo: user.photoURL });
+    checkAccess(user);
+  });
+
+  return {
+    mode: 'firebase',
+    warning: null,
+    async signIn() {
+      try {
+        await signInWithPopup(auth, provider);
+      } catch (err) {
+        // Mobile Safari and in-app browsers often block popups — fall back to
+        // a full-page redirect. A user-closed popup is not an error.
+        const fallback = [
+          'auth/popup-blocked',
+          'auth/cancelled-popup-request',
+          'auth/operation-not-supported-in-this-environment',
+        ];
+        if (fallback.includes(err.code)) {
+          await signInWithRedirect(auth, provider);
+        } else if (err.code !== 'auth/popup-closed-by-user') {
+          throw err;
+        }
+      }
+    },
+    async signOutUser() {
+      stopWatches();
+      await signOut(auth);
+    },
+    async recheckAccess() {
+      if (auth.currentUser) await checkAccess(auth.currentUser);
+    },
+    async saveSubscription(id, data) {
+      await setDoc(doc(db, 'subscriptions', id), {
+        ...data,
+        updatedAt: serverTimestamp(),
+        updatedBy: (auth.currentUser && auth.currentUser.email) || null,
+      });
+    },
+    async deleteSubscription(id) {
+      await deleteDoc(doc(db, 'subscriptions', id));
+    },
+    async addFamilyEmail(email, name) {
+      const id = String(email || '').trim().toLowerCase();
+      if (!id || !id.includes('@')) throw new Error('That does not look like an email address.');
+      await setDoc(doc(db, 'allowlist', id), {
+        name: name || '',
+        addedBy: (auth.currentUser && auth.currentUser.email) || null,
+        addedAt: serverTimestamp(),
+      });
+    },
+    async removeFamilyEmail(email) {
+      await deleteDoc(doc(db, 'allowlist', String(email).toLowerCase()));
+    },
+  };
+}
