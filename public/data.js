@@ -258,7 +258,7 @@ export const SERVICES = [
   },
   {
     id: 'frndly', name: 'Frndly TV', category: 'livetv',
-    color: '#21BA45', logo: 'logos/frndly.png', logoBg: 'light',
+    color: '#21BA45', logo: 'logos/frndly.png', logoBg: 'dark',
     blurb: 'Hallmark, A&E & family channels, dirt cheap',
     tiers: [
       { id: 'basic', name: 'Basic', monthly: 8.99, annual: 83.88, notes: 'Same 50+ channels · SD · 1 stream' },
@@ -424,7 +424,7 @@ export const SERVICES = [
   },
   {
     id: 'dazn', name: 'DAZN', category: 'sports',
-    color: '#0B0B0B', logo: 'logos/dazn.svg', logoBg: 'dark',
+    color: '#0B0B0B', logo: 'logos/dazn.svg', logoBg: 'light',
     blurb: 'Boxing & global sports',
     tiers: [
       { id: 'flexible', name: 'Monthly (Flex)', monthly: 29.99, annual: null, notes: 'Cancel anytime · rises to $34.99 on Sept 10, 2026' },
@@ -440,7 +440,7 @@ export const SERVICES = [
 
   {
     id: 'crunchyroll', name: 'Crunchyroll', category: 'anime',
-    color: '#F47521', logo: 'logos/crunchyroll.svg', logoBg: 'light',
+    color: '#F47521', logo: 'logos/crunchyroll.png', logoBg: 'light',
     blurb: 'The anime motherlode',
     tiers: [
       { id: 'fan', name: 'Fan', monthly: 9.99, annual: 99.99, notes: 'Ad-free + simulcasts · 1 stream' },
@@ -504,7 +504,7 @@ export const SERVICES = [
   },
   {
     id: 'bet-plus', name: 'BET+', category: 'specialty',
-    color: '#F7C548', logo: 'logos/bet-plus.svg', logoBg: 'light',
+    color: '#F7C548', logo: 'logos/bet-plus.png', logoBg: 'light',
     blurb: 'BET originals & Tyler Perry',
     tiers: [
       { id: 'essential', name: 'Essential (with ads)', monthly: 5.99, annual: 54.99, notes: 'Light ads · 2 streams · same library' },
@@ -599,7 +599,7 @@ export const SERVICES = [
   },
   {
     id: 'kanopy', name: 'Kanopy', category: 'free',
-    color: '#F96F16', logo: 'logos/kanopy.svg', logoBg: 'light',
+    color: '#F96F16', logo: 'logos/kanopy.png', logoBg: 'light',
     blurb: 'Free films with your library card',
     tiers: [{ id: 'free', name: 'Free', monthly: 0, annual: null, notes: 'Via participating library card' }],
     addOns: [], primeChannel: null, free: true, notes: '',
