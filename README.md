@@ -64,36 +64,46 @@ paste. Verified against the live project:
 
 - ✅ Project created and the web app registered
 - ✅ Firestore database exists and refuses anonymous reads
-- ✅ `localhost`, `layher-streaming.firebaseapp.com` and `layher-streaming.web.app`
-  are all authorized for sign-in
+- ✅ Hosting site `layher-tv` is the deploy target
+- ⚠️ `layher-tv.web.app` still needs adding to the sign-in authorized domains
+  (step 1 below)
 
 > Those config values aren't secrets — Google intends them to ship in client-side
 > code. What keeps the logins private is Google sign-in plus the `allowlist`
 > collection enforced by [`firestore.rules`](firestore.rules).
 
-### What's left (about 5 minutes)
+### What's left
 
-**1. Switch on Google sign-in** — Firebase console → **Authentication** →
+Deploys go to the **`layher-tv`** site (set in `firebase.json`), so the app
+will live at **https://layher-tv.web.app**.
+
+**1. Authorize that domain for sign-in** — this one bites if you skip it. The
+project currently trusts only `localhost` and the `layher-streaming.*` domains,
+so Google sign-in on `layher-tv.web.app` fails until you add it:
+Firebase console → **Authentication** → **Settings** → **Authorized domains** →
+**Add domain** → `layher-tv.web.app`.
+
+**2. Switch on Google sign-in** (if it isn't already) — **Authentication** →
 **Sign-in method** → **Google** → Enable → pick a support email → Save.
-(If it's already on, skip. If it isn't, the app says so in plain English when
-you tap sign in, rather than a cryptic error.)
 
-**2. Deploy**
+Miss either one and the app says exactly which is wrong when you tap sign in,
+rather than failing silently.
+
+**3. Deploy**
 ```bash
-npm install -g firebase-tools
-firebase login
-firebase deploy          # project alias is already in .firebaserc
+firebase deploy
 ```
-This publishes the app **and** the security rules. Your link will be
-**https://layher-streaming.web.app** — text that to the family. On iPhone:
-Share → **Add to Home Screen**; Android offers the install banner.
+The project alias and the target site are both committed, so there's nothing to
+pick. This publishes the app *and* the Firestore security rules. Text
+**https://layher-tv.web.app** to the family — on iPhone, Share → **Add to Home
+Screen** installs it like a real app.
 
-**3. Add yourself to the guest list (once)**
+**4. Add yourself to the guest list (once)**
 Open the app and sign in. You'll land on an *"Almost in!"* screen — expand
 **"Setting this up for the first time?"** and it walks you through creating the
 one `allowlist` document, with your own email already filled in as the ID.
 
-**4. Add the rest of the family**
+**5. Add the rest of the family**
 In the app → **Family** tab → *Who can open this app* → add each person's Gmail
 address. They sign in with Google and see everything. You never need the
 Firebase console again.
