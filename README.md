@@ -29,69 +29,62 @@ family **Amazon Prime** account as Prime Video Channels.
 
 ---
 
-## Try it right now (before Firebase)
+## Try it locally
 
-The app runs in **preview mode** until Firebase is connected — no sign-in, data
-saved only in that browser. Great for kicking the tires:
+Running the app from a plain file server (rather than the deployed URL) still
+works, and `?demo=1` fills it with sample data so you can see every feature
+without typing anything in:
 
 ```bash
 cd public
 python3 -m http.server 8080
-# open http://localhost:8080 on your phone or computer
+# http://localhost:8080          — the real thing, signs in with Google
+# http://localhost:8080/?demo=1  — sample data, no sign-in
 ```
 
 ---
 
-## One-time Firebase setup (about 10 minutes)
+## Firebase setup — what's already done
 
-### 1. Create the project
-1. Go to [console.firebase.google.com](https://console.firebase.google.com) → **Add project**.
-2. Name it something like `layher-streaming`. (Google Analytics: off is fine.)
+The project **`layher-streaming`** is wired up and its config is committed in
+[`public/firebase-config.js`](public/firebase-config.js), so there's nothing to
+paste. Verified against the live project:
 
-### 2. Register the web app & paste the config
-1. In the project: **Project settings** (gear) → **Your apps** → click the **`</>`** (Web) icon.
-2. Nickname: `Layher Streaming`. **Don't** check "Firebase Hosting" here (the CLI handles it).
-3. Copy the `firebaseConfig = { ... }` object it shows you.
-4. Open [`public/firebase-config.js`](public/firebase-config.js) in this repo and paste it in,
-   replacing `export const firebaseConfig = null;` with
-   `export const firebaseConfig = { ...what you copied... };`
+- ✅ Project created and the web app registered
+- ✅ Firestore database exists and refuses anonymous reads
+- ✅ `localhost`, `layher-streaming.firebaseapp.com` and `layher-streaming.web.app`
+  are all authorized for sign-in
 
-### 3. Turn on Google sign-in
-1. **Build → Authentication → Get started**.
-2. **Sign-in method** tab → **Google** → Enable → pick a support email → Save.
+> Those config values aren't secrets — Google intends them to ship in client-side
+> code. What keeps the logins private is Google sign-in plus the `allowlist`
+> collection enforced by [`firestore.rules`](firestore.rules).
 
-### 4. Create the database
-1. **Build → Firestore Database → Create database**.
-2. Pick the location closest to home (e.g. `nam5 (us-central)`), **Production mode**.
+### What's left (about 5 minutes)
 
-### 5. Add yourself to the guest list (bootstrap)
-The security rules only let people in whose email is on the allowlist, so seed it
-with your own:
-1. In **Firestore Database → Data**: **Start collection** → ID: `allowlist`.
-2. Document ID: **your gmail address, all lowercase** (e.g. `layher.studios@gmail.com`).
-3. Add one field: `name` (string) = `BJ`. Save.
+**1. Switch on Google sign-in** — Firebase console → **Authentication** →
+**Sign-in method** → **Google** → Enable → pick a support email → Save.
+(If it's already on, skip. If it isn't, the app says so in plain English when
+you tap sign in, rather than a cryptic error.)
 
-After that you never touch the console again — everyone else gets added from the
-app's **Family** tab.
-
-### 6. Deploy
+**2. Deploy**
 ```bash
 npm install -g firebase-tools
 firebase login
-firebase use --add        # pick your project, alias "default"
-firebase deploy           # pushes hosting + the security rules in firestore.rules
+firebase deploy          # project alias is already in .firebaserc
 ```
+This publishes the app **and** the security rules. Your link will be
+**https://layher-streaming.web.app** — text that to the family. On iPhone:
+Share → **Add to Home Screen**; Android offers the install banner.
 
-Your app is now live at `https://YOUR-PROJECT-ID.web.app` — text that link to the
-family. On iPhone: Share → **Add to Home Screen** and it installs like a real app.
-Android offers the install banner automatically.
+**3. Add yourself to the guest list (once)**
+Open the app and sign in. You'll land on an *"Almost in!"* screen — expand
+**"Setting this up for the first time?"** and it walks you through creating the
+one `allowlist` document, with your own email already filled in as the ID.
 
-> The deploy also publishes [`firestore.rules`](firestore.rules). If you ever edit
-> rules, `firebase deploy --only firestore:rules` pushes just those.
-
-### 7. Add the family
-Open the app → **Family** tab → *Who can open this app* → add each person's
-Gmail address. Done — they sign in with Google and see everything.
+**4. Add the rest of the family**
+In the app → **Family** tab → *Who can open this app* → add each person's Gmail
+address. They sign in with Google and see everything. You never need the
+Firebase console again.
 
 ---
 
@@ -103,7 +96,7 @@ Gmail address. Done — they sign in with Google and see everything.
 | `public/app.js` | All UI logic (vanilla JS, no build step) |
 | `public/data.js` | **The catalog**: every streaming service, tier, and price |
 | `public/store.js` | Persistence: Firestore when configured, localStorage preview otherwise |
-| `public/firebase-config.js` | Your Firebase project keys (paste in step 2) |
+| `public/firebase-config.js` | Firebase project keys (already filled in) |
 | `public/lib.js` | Pure helpers: billing dates, settle-up math, price drift |
 | `public/logos/` | Official service logos (SVG/PNG) |
 | `test/lib.test.js` | Unit tests for the money and date math |

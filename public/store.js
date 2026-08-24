@@ -11,7 +11,8 @@ import { firebaseConfig } from './firebase-config.js';
 const LS_KEY = 'layher-streaming/subscriptions';
 const SDK = 'https://www.gstatic.com/firebasejs/12.1.0';
 
-export async function createStore(handlers) {
+export async function createStore(handlers, { preview = false } = {}) {
+  if (preview) return createLocalStore(handlers, null);
   if (firebaseConfig && firebaseConfig.apiKey) {
     try {
       return await createFirebaseStore(firebaseConfig, handlers);
@@ -52,6 +53,7 @@ function createLocalStore({ onAuth, onAccess, onSubs, onAllowlist }, warning) {
   return {
     mode: 'local',
     warning,
+    projectId: null,
     async signIn() {},
     async signOutUser() {},
     async recheckAccess() {},
@@ -69,6 +71,25 @@ function createLocalStore({ onAuth, onAccess, onSubs, onAllowlist }, warning) {
     async addFamilyEmail() { throw new Error('Family access works once Firebase is set up.'); },
     async removeFamilyEmail() { throw new Error('Family access works once Firebase is set up.'); },
   };
+}
+
+// Turn Firebase's error codes into something a family member can act on —
+// these show up during first-time setup more than anywhere else.
+function explainAuthError(err) {
+  switch (err && err.code) {
+    case 'auth/operation-not-allowed':
+      return 'Google sign-in isn’t switched on for this Firebase project yet '
+           + '(Authentication → Sign-in method → Google → Enable).';
+    case 'auth/unauthorized-domain':
+      return 'This web address isn’t on the project’s authorized-domains list '
+           + '(Authentication → Settings → Authorized domains).';
+    case 'auth/network-request-failed':
+      return 'Couldn’t reach Google — check your connection and try again.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Wait a minute and try again.';
+    default:
+      return `Sign-in failed${err && err.code ? ` (${err.code})` : ''} — try again.`;
+  }
 }
 
 /* ─────────────────────────── Firebase backend ─────────────────────────── */
@@ -164,6 +185,7 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
   return {
     mode: 'firebase',
     warning: null,
+    projectId: config.projectId,
     async signIn() {
       try {
         await signInWithPopup(auth, provider);
@@ -178,7 +200,7 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
         if (fallback.includes(err.code)) {
           await signInWithRedirect(auth, provider);
         } else if (err.code !== 'auth/popup-closed-by-user') {
-          throw err;
+          throw new Error(explainAuthError(err), { cause: err });
         }
       }
     },

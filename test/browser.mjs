@@ -23,7 +23,7 @@ const ok = (label, cond, extra = '') => {
 };
 
 // ── 1. Fresh state: mark a service as ours, set watchers + renewal, save ──
-await page.goto(`${BASE}/?svc=hulu`, { waitUntil: 'networkidle' });
+await page.goto(`${BASE}/?preview=1&svc=hulu`, { waitUntil: 'networkidle' });
 await page.waitForSelector('.sheet');
 
 await page.click('#f-owned');
@@ -61,7 +61,7 @@ const chargeNames = await page.$$eval('.charge-list .ch-main b', (els) => els.ma
 ok('renewal shows under Charging soon', chargeNames.includes('Hulu'), chargeNames.join(','));
 
 // ── 3. Rotation flow ──
-await page.goto(`${BASE}/?svc=hulu`, { waitUntil: 'networkidle' });
+await page.goto(`${BASE}/?preview=1&svc=hulu`, { waitUntil: 'networkidle' });
 await page.waitForSelector('#f-rotating');
 await page.click('#f-rotating');
 await page.waitForSelector('#f-cancel-by');
@@ -76,7 +76,7 @@ const rotateRows = await page.$$eval('.rotate-card .tip-list li', (els) => els.m
 ok('rotation watch card lists it', rotateRows.some((r) => r.includes('Hulu')), rotateRows.join(' | '));
 
 // ── 4. Sheet keeps its scroll position across re-renders ──
-await page.goto(`${BASE}/?svc=hulu`, { waitUntil: 'networkidle' });
+await page.goto(`${BASE}/?preview=1&svc=hulu`, { waitUntil: 'networkidle' });
 await page.waitForSelector('.sheet-body');
 await page.evaluate(() => { document.querySelector('.sheet-body').scrollTop = 300; });
 await page.click('.wchip:has-text("Matt")');
@@ -85,7 +85,7 @@ const scrollTop = await page.evaluate(() => document.querySelector('.sheet-body'
 ok('sheet holds scroll position', scrollTop > 100, 'scrollTop=' + scrollTop);
 
 // ── 5. Price-drift alert + acknowledge ──
-await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+await page.goto(`${BASE}/?preview=1`, { waitUntil: 'domcontentloaded' });
 await page.evaluate(() => localStorage.clear());
 await page.goto(`${BASE}/?demo=1`, { waitUntil: 'networkidle' });
 await page.waitForTimeout(400);

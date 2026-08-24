@@ -618,3 +618,20 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: 0.6; cursor: po
 .bal-net { flex: none; font-weight: 800; }
 .bal-net.pos { color: var(--good); }
 .bal-net.neg { color: var(--danger); }
+
+/* First-run bootstrap help on the "not on the list yet" screen */
+.setup-help {
+  margin-top: 1.6rem; text-align: left; width: 100%;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 0.85rem 1rem;
+  font-size: 0.84rem; color: var(--text-soft);
+}
+.setup-help summary { cursor: pointer; font-weight: 700; color: var(--text); }
+.setup-help p { margin: 0.6rem 0 0; }
+.setup-help ol { margin: 0.5rem 0 0; padding-left: 1.2rem; }
+.setup-help li { margin: 0.3rem 0; }
+.setup-help code {
+  background: var(--surface-3); border-radius: 5px;
+  padding: 0.08rem 0.32rem; font-size: 0.82em; word-break: break-all;
+}
+.setup-help a { color: var(--accent-2); }

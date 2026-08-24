@@ -241,6 +241,18 @@ function render() {
         <button class="btn primary" data-action="recheck">${icon('refresh', 18)} I've been added — check again</button>
         <div class="spacer"></div>
         <button class="btn ghost" data-action="signout">Sign out</button>
+        ${state.store?.projectId ? `
+          <details class="setup-help">
+            <summary>Setting this up for the first time?</summary>
+            <p>Nobody's on the list yet, so add yourself once in the Firebase console:</p>
+            <ol>
+              <li>Open <a href="https://console.firebase.google.com/project/${esc(state.store.projectId)}/firestore/data" target="_blank" rel="noopener">Firestore → Data</a>.</li>
+              <li>Start a collection called <code>allowlist</code>.</li>
+              <li>Give the document the ID <code>${esc((state.user?.email || 'your email').toLowerCase())}</code> and add a field <code>name</code>.</li>
+              <li>Come back here and tap <b>check again</b>.</li>
+            </ol>
+            <p>After that, everyone else gets added from the app's Family tab.</p>
+          </details>` : ''}
       </div>`;
     return;
   }
@@ -265,7 +277,9 @@ function render() {
       ${state.mode === 'local' ? `
         <div class="preview-banner">
           <span>⚡</span>
-          <span><b>Preview mode.</b> Changes save only on this device. Once Firebase is connected, the whole family syncs live.</span>
+          <span><b>${state.demo ? 'Demo mode.' : 'Preview mode.'}</b> ${state.demo
+            ? 'Sample data — nothing here touches the family’s real list.'
+            : 'Changes save only on this device, not to the family’s list.'}</span>
         </div>` : ''}
       <div class="content" id="tab-content">${renderTab()}</div>
       ${renderBottomNav()}
@@ -1092,7 +1106,7 @@ document.addEventListener('click', async (e) => {
     case 'signin':
       btn.disabled = true;
       try { await state.store.signIn(); }
-      catch (err) { console.error(err); toast('Sign-in failed — try again'); }
+      catch (err) { console.error(err); toast(err.message || 'Sign-in failed — try again'); }
       btn.disabled = false;
       break;
 
@@ -1283,6 +1297,9 @@ async function main() {
   if (['ours', 'all', 'family'].includes(wantedTab)) state.tab = wantedTab;
   // Set before the store starts pushing updates so onSubs honors it.
   state.demo = params.get('demo') === '1';
+  // ?preview=1 (and ?demo=1) stay in the local sandbox: no sign-in, no reads or
+  // writes against the family's Firestore data. Handy for a demo or a poke-around.
+  const preview = state.demo || params.get('preview') === '1';
   state.store = await createStore({
     onAuth(user) { state.user = user; },
     onAccess(access) {
@@ -1298,7 +1315,7 @@ async function main() {
       state.allowlist = list;
       if (state.tab === 'family' && !state.sheetId) render();
     },
-  });
+  }, { preview });
   state.mode = state.store.mode;
   if (state.mode !== 'local') state.demo = false;   // real data always wins
   if (state.demo) state.subs = { ...DEMO_SUBS, ...state.subs };
