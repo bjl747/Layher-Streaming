@@ -44,6 +44,18 @@ python3 -m http.server 8080
 
 ---
 
+### One file you can text to someone
+
+```bash
+python3 tools/build-standalone.py            # → layher-streaming-standalone.html
+```
+
+Inlines the styles, scripts and all 45 logos into a single file that opens with
+no server and no network. It's pinned to the local sandbox — no sign-in, and it
+can't read or write the family's real list — so it's safe to hand around.
+
+---
+
 ## Firebase setup — what's already done
 
 The project **`layher-streaming`** is wired up and its config is committed in
@@ -99,6 +111,7 @@ Firebase console again.
 | `public/firebase-config.js` | Firebase project keys (already filled in) |
 | `public/lib.js` | Pure helpers: billing dates, settle-up math, price drift |
 | `public/logos/` | Official service logos (SVG/PNG) |
+| `tools/build-standalone.py` | Bundles everything into one shareable HTML file |
 | `test/lib.test.js` | Unit tests for the money and date math |
 | `test/browser.mjs` | End-to-end checks for the interactive bits |
 | `firestore.rules` | Family-only security rules |
