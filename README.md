@@ -1,10 +1,12 @@
 # 📺 Layher Streaming
 
-The Layher family streaming HQ — a mobile web app that answers three questions in two taps:
+The Layher family streaming HQ — a mobile web app that answers, in two taps:
 
 1. **What streaming services do we have?** (and which ones exist that we don't)
 2. **Whose account is it, who pays, and what does it cost?**
 3. **How do I log in?** (tap the service → login info with copy buttons)
+4. **What's about to charge us?** (the next two weeks of billing dates)
+5. **Who owes whom?** (splits each bill among the people who actually watch it)
 
 Built as a single-page app for **Firebase Hosting** with **Google sign-in** and a
 family-only allowlist. Every U.S. streaming service is pre-loaded with its current
@@ -12,6 +14,18 @@ plans and prices, plus a flag for the ones that can be consolidated onto the
 family **Amazon Prime** account as Prime Video Channels.
 
 **Family:** Jerry, Patty, BJ, Tabitha, Danny, Nicki, Amanda, Matt & Peyton Layher.
+
+### What it does
+
+| | |
+|---|---|
+| **Cost dashboard** | Family total per month and per year, broken out by who pays |
+| **Charging soon** | Every bill landing in the next 14 days, with the running total |
+| **Price watcher** | Flags a service when its published price no longer matches what we last confirmed — one tap to accept the new price |
+| **Rotation planner** | Mark a service "we rotate this one", set a cancel-by date, and it stays on the home tab until you deal with it |
+| **Settle up** | Splits each service among the people who actually watch it, then works out the fewest payments that square everyone |
+| **Prime consolidation** | Flags anything we pay for directly that could ride on the family Amazon account instead |
+| **Logins** | Username, password (hidden by default), profile PIN, and which phone gets the 2-step code |
 
 ---
 
@@ -90,15 +104,45 @@ Gmail address. Done — they sign in with Google and see everything.
 | `public/data.js` | **The catalog**: every streaming service, tier, and price |
 | `public/store.js` | Persistence: Firestore when configured, localStorage preview otherwise |
 | `public/firebase-config.js` | Your Firebase project keys (paste in step 2) |
+| `public/lib.js` | Pure helpers: billing dates, settle-up math, price drift |
 | `public/logos/` | Official service logos (SVG/PNG) |
+| `test/lib.test.js` | Unit tests for the money and date math |
+| `test/browser.mjs` | End-to-end checks for the interactive bits |
 | `firestore.rules` | Family-only security rules |
 | `firebase.json` | Hosting + Firestore deploy config |
 
 **Data model (Firestore):**
 - `allowlist/{email}` — who may open the app. Doc ID = lowercase Gmail.
-- `subscriptions/{serviceId}` — one doc per service: `owned`, `tierId`, `cycle`,
-  `customPrice`, `owner`, `payer`, `billedVia`, `login {user, pass, pin}`,
-  `twofa`, `notes`, `updatedBy`, `updatedAt`.
+- `subscriptions/{serviceId}` — one doc per service:
+
+  | field | what it holds |
+  |---|---|
+  | `owned` | whether we subscribe |
+  | `tierId`, `cycle` | which plan, billed monthly or annually |
+  | `customPrice` | what we actually pay, when it isn't the list price |
+  | `owner`, `payer` | whose account it is / whose card it hits |
+  | `billedVia` | direct, Prime channel, Apple, Google, bundle… |
+  | `renewalDate` | `YYYY-MM-DD` billing anchor; the app rolls it forward |
+  | `rotating`, `cancelBy` | rotation planner |
+  | `watchers` | who actually uses it — drives the settle-up split |
+  | `priceSnapshot` | list price when we last confirmed it — drives the price watcher |
+  | `login {user, pass, pin}`, `twofa`, `notes` | how to get in |
+  | `updatedBy`, `updatedAt` | who touched it last |
+
+## Tests
+
+```bash
+npm test           # unit tests — no dependencies, runs anywhere Node does
+```
+
+The browser suite drives a real Chromium through the watcher chips, renewal
+dates, rotation, the price watcher and settle-up:
+
+```bash
+npm install --no-save playwright-core
+(cd public && python3 -m http.server 8899) &
+npm run test:browser
+```
 
 ## Updating prices later
 
@@ -117,9 +161,9 @@ allowlist, and Firestore rules that block everyone else. It is **not** the place
 for banking passwords, and don't reuse a banking password on Netflix. Only add
 people to the allowlist you'd hand the remote to.
 
-## Ideas already on the roadmap
+## Ideas for later
 
-- Renewal-date field + "what's charging this week" view
-- Mark services "rotating" (subscribe a month, binge, cancel) with reminders
-- Price-change watcher that flags when a catalog price no longer matches reality
-- Settle-up view (who owes whom based on who pays vs. who watches)
+- Push or email nudges a few days before a big charge (needs Cloud Functions)
+- A "what did we spend last year" history, built from monthly snapshots
+- Watch-time reality check: flag services nobody is marked as watching
+- Per-service renewal reminders that survive the app being closed

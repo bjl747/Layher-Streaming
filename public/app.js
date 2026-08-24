@@ -5,6 +5,9 @@ import {
   SERVICES, CATEGORIES, FAMILY, PRICES_VERIFIED, BUNDLE_NOTES,
 } from './data.js';
 import { createStore } from './store.js';
+import {
+  todayISO, nextCharge, daysUntil, relativeDay, fmtDate, settleUp, priceDrift,
+} from './lib.js';
 
 /* ─────────────────────────────── State ─────────────────────────────── */
 
@@ -20,6 +23,7 @@ const state = {
   sheetId: null,       // open service id, or null
   draft: null,         // editable copy of the open subscription
   menuOpen: false,
+  demo: false,         // ?demo=1 — sample data layered under anything saved
 };
 
 const BILLING_ROUTES = [
@@ -326,6 +330,63 @@ function ownedEntries() {
     .filter((e) => e.sub && e.sub.owned);
 }
 
+// The amount that actually hits the card on a billing date (not the
+// monthly-equivalent) — annual plans charge the whole year at once.
+function billedAmount(svc, sub) {
+  const custom = sub.customPrice;
+  if (custom != null && custom !== '' && !isNaN(Number(custom))) return Number(custom);
+  return defaultPrice(svc, sub);
+}
+
+function upcomingCharges(owned, withinDays = 14) {
+  const today = todayISO();
+  return owned
+    .map((e) => {
+      if (!e.sub.renewalDate) return null;
+      const when = nextCharge(e.sub.renewalDate, e.sub.cycle, today);
+      if (!when) return null;
+      const inDays = daysUntil(when, today);
+      if (inDays == null || inDays > withinDays) return null;
+      return { ...e, when, inDays, amount: billedAmount(e.svc, e.sub) };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.inDays - b.inDays);
+}
+
+// Services whose catalog price no longer matches what we last confirmed.
+function priceAlerts(owned) {
+  return owned
+    .map((e) => {
+      const drift = priceDrift(defaultPrice(e.svc, e.sub), e.sub.priceSnapshot);
+      return drift ? { ...e, drift } : null;
+    })
+    .filter(Boolean);
+}
+
+function rotationWatch(owned) {
+  const today = todayISO();
+  return owned
+    .filter((e) => e.sub.rotating)
+    .map((e) => ({ ...e, inDays: e.sub.cancelBy ? daysUntil(e.sub.cancelBy, today) : null }))
+    .sort((a, b) => (a.inDays == null ? 1e6 : a.inDays) - (b.inDays == null ? 1e6 : b.inDays));
+}
+
+function renewalHint(d) {
+  if (!d.renewalDate) return 'Add the day it charges and it shows up under “Charging soon”.';
+  const when = nextCharge(d.renewalDate, d.cycle);
+  if (!when) return 'That date doesn’t look right.';
+  return `Next charge ${fmtDate(when)} — ${relativeDay(when)}.`;
+}
+
+function settleItemsFor(owned) {
+  return owned.map((e) => ({
+    service: e.svc.name,
+    payer: e.sub.payer || e.sub.owner || '',
+    cost: monthlyCost(e.svc, e.sub),
+    watchers: (e.sub.watchers || []).filter((w) => FAMILY.includes(w)),
+  }));
+}
+
 function renderOursTab() {
   const owned = ownedEntries();
   const total = owned.reduce((sum, e) => sum + monthlyCost(e.svc, e.sub), 0);
@@ -342,6 +403,11 @@ function renderOursTab() {
     .join('');
 
   const consolidation = owned.filter((e) => e.svc.primeChannel && e.sub.billedVia !== 'prime-channel');
+  const upcoming = upcomingCharges(owned);
+  const upcomingTotal = upcoming.reduce((sum, u) => sum + (u.amount || 0), 0);
+  const alerts = priceAlerts(owned);
+  const rotations = rotationWatch(owned);
+  const undated = owned.filter((e) => !e.sub.renewalDate).length;
 
   const rows = owned
     .sort((a, b) => monthlyCost(b.svc, b.sub) - monthlyCost(a.svc, a.sub))
@@ -355,6 +421,52 @@ function renderOursTab() {
       <div class="summary-meta">${owned.length} service${owned.length === 1 ? '' : 's'} · about ${fmtMoney(Math.round(total * 12))} a year</div>
       ${payerChips ? `<div class="payer-chips">${payerChips}</div>` : ''}
     </div>
+
+    ${alerts.length ? `
+      <div class="card alert-card">
+        <div class="tip-head"><span>⚠️</span><span>Price changed since we checked</span></div>
+        <ul class="tip-list">
+          ${alerts.map((a) => `
+            <li>
+              <span>${esc(a.svc.name)}</span>
+              <span class="drift ${a.drift.up ? 'up' : 'down'}">${fmtMoney(a.drift.was)} → <b>${fmtMoney(a.drift.now)}</b></span>
+            </li>`).join('')}
+        </ul>
+        <p>The published price moved${alerts.some((a) => a.drift.up) ? ' — worth a look before the next bill' : ''}. Tap a service to update our plan, or mark these as current.</p>
+        <button class="btn sm" data-action="ack-prices">Mark as current</button>
+      </div>` : ''}
+
+    ${upcoming.length ? `
+      <div class="card charge-card">
+        <div class="tip-head"><span>📅</span><span>Charging in the next 2 weeks</span></div>
+        <ul class="charge-list">
+          ${upcoming.map((u) => `
+            <li>
+              <span class="ch-when ${u.inDays <= 2 ? 'soon' : ''}">${esc(fmtDate(u.when))}</span>
+              <span class="ch-main">
+                <b>${esc(u.svc.name)}</b>
+                <small>${esc(relativeDay(u.when))}${u.sub.payer ? ` · ${esc(u.sub.payer)} pays` : ''}</small>
+              </span>
+              <span class="ch-amt">${fmtMoney(u.amount)}</span>
+            </li>`).join('')}
+        </ul>
+        <div class="charge-total"><span>Hitting cards</span><b>${fmtMoney(upcomingTotal)}</b></div>
+      </div>` : ''}
+
+    ${rotations.length ? `
+      <div class="card rotate-card">
+        <div class="tip-head"><span>🔄</span><span>Rotation watch</span></div>
+        <ul class="tip-list">
+          ${rotations.map((r) => {
+            const overdue = r.inDays != null && r.inDays < 0;
+            const label = r.sub.cancelBy
+              ? `${overdue ? 'was due ' : 'cancel '}${relativeDay(r.sub.cancelBy)}`
+              : 'no cancel date set';
+            return `<li><span>${esc(r.svc.name)}</span><span class="${overdue ? 'overdue' : ''}">${esc(label)}</span></li>`;
+          }).join('')}
+        </ul>
+        <p>Binge it, then cancel before it renews.</p>
+      </div>` : ''}
 
     ${consolidation.length ? `
       <div class="card tip-card">
@@ -370,6 +482,8 @@ function renderOursTab() {
     ${rows
       ? `<div class="svc-list">${rows}</div>`
       : `<div class="empty"><span class="big">📺</span>Nothing marked yet.<br>Head to <b>All Services</b> and tap what the family already has.</div>`}
+    ${owned.length && undated ? `
+      <p class="verified-note">${undated} service${undated === 1 ? ' has no' : 's have no'} billing date yet — add one and it shows up under “Charging soon”.</p>` : ''}
     <p class="verified-note">Prices last verified ${esc(PRICES_VERIFIED)}. Tap any service to record what we actually pay.</p>`;
 }
 
@@ -380,7 +494,9 @@ function renderOwnedRow(svc, sub) {
   const badges = [
     sub.billedVia === 'prime-channel' ? '<span class="badge prime">via Prime</span>' : '',
     sub.cycle === 'annual' ? '<span class="badge annual">annual</span>' : '',
+    sub.rotating ? '<span class="badge rotate">rotating</span>' : '',
   ].join('');
+  const nextDate = sub.renewalDate ? nextCharge(sub.renewalDate, sub.cycle) : null;
   return `
     <button class="svc-row" data-action="open" data-id="${esc(svc.id)}">
       ${logoTile(svc)}
@@ -390,7 +506,9 @@ function renderOwnedRow(svc, sub) {
       </span>
       <span class="svc-right">
         <span class="svc-price">${cost > 0 ? `${fmtMoney(cost)}<small>/mo</small>` : '<span class="svc-price free">FREE</span>'}</span>
-        ${sub.payer && sub.payer !== owner ? `<div class="svc-tag">${esc(sub.payer)} pays</div>` : ''}
+        ${nextDate
+          ? `<div class="svc-tag">${esc(fmtDate(nextDate))}</div>`
+          : (sub.payer && sub.payer !== owner ? `<div class="svc-tag">${esc(sub.payer)} pays</div>` : '')}
       </span>
     </button>`;
 }
@@ -469,6 +587,36 @@ function renderFamilyTab() {
       </div>`;
   }).join('');
 
+  const { balances, transfers, unsplit } = settleUp(settleItemsFor(owned));
+  const settleSection = `
+    <div class="section-title"><span>Settle up</span><span class="count">per month</span></div>
+    <div class="card">
+      ${transfers.length ? `
+        <ul class="settle-list">
+          ${transfers.map((t) => `
+            <li class="settle-row">
+              <span class="member-avatar sm" style="background:${esc(memberColor(t.from))}">${esc(initialsFor(t.from))}</span>
+              <span class="settle-mid"><b>${esc(t.from)}</b> pays <b>${esc(t.to)}</b></span>
+              <span class="settle-amt">${fmtMoney(t.amount)}</span>
+            </li>`).join('')}
+        </ul>` : ''}
+      ${!transfers.length && balances.length
+        ? '<p class="muted mt-0" style="font-size:0.88rem">Everyone’s square this month. 🎉</p>' : ''}
+      ${!balances.length
+        ? '<p class="muted mt-0" style="font-size:0.88rem">Open a service, tap who actually watches it, and this works out who owes whom.</p>' : ''}
+      ${balances.length ? `
+        <div class="settle-balances">
+          ${balances.map((b) => `
+            <div class="bal-row">
+              <span class="bal-name">${esc(b.name)}</span>
+              <span class="bal-detail">pays ${fmtMoney(b.paid)} · uses ${fmtMoney(b.share)}</span>
+              <span class="bal-net ${b.net >= 0 ? 'pos' : 'neg'}">${b.net >= 0 ? '+' : '−'}${fmtMoney(Math.abs(b.net))}</span>
+            </div>`).join('')}
+        </div>` : ''}
+      ${unsplit.length ? `
+        <p class="hint" style="margin-top:0.7rem">Not split — nobody marked as watching: ${unsplit.map((u) => esc(u.service)).join(', ')}.</p>` : ''}
+    </div>`;
+
   const accessSection = state.mode === 'firebase' ? `
     <div class="section-title"><span>Who can open this app</span><span class="count">${state.allowlist.length}</span></div>
     <div class="card">
@@ -496,6 +644,7 @@ function renderFamilyTab() {
   return `
     <div class="section-title mt-0" style="margin-top:0.9rem"><span>The Layher crew</span><span class="count">${FAMILY.length}</span></div>
     ${memberCards}
+    ${settleSection}
     ${accessSection}
     ${BUNDLE_NOTES && BUNDLE_NOTES.length ? `
       <div class="section-title"><span>Bundle cheat sheet</span></div>
@@ -521,6 +670,11 @@ function defaultDraft(svc) {
     owner: '',
     payer: '',
     billedVia: 'direct',
+    renewalDate: '',
+    rotating: false,
+    cancelBy: '',
+    watchers: [],
+    priceSnapshot: null,
     login: { user: '', pass: '', pin: '' },
     twofa: '',
     notes: '',
@@ -537,6 +691,7 @@ function openSheet(id) {
         ...defaultDraft(svc),
         ...existing,
         login: { user: '', pass: '', pin: '', ...(existing.login || {}) },
+        watchers: Array.isArray(existing.watchers) ? [...existing.watchers] : [],
       }
     : defaultDraft(svc);
   state.showPass = false;
@@ -550,6 +705,7 @@ function closeSheet() {
     state.sheetId = null;
     state.draft = null;
     $('#sheet-root').innerHTML = '';
+    render(); // catch up on anything saved while the sheet was covering the list
   }, 260);
 }
 
@@ -571,6 +727,8 @@ function captureSheetInputs() {
   if (val('#f-login-pin') != null) d.login.pin = val('#f-login-pin');
   if (val('#f-twofa') != null) d.twofa = val('#f-twofa');
   if (val('#f-notes') != null) d.notes = val('#f-notes');
+  if (val('#f-renewal') != null) d.renewalDate = val('#f-renewal');
+  if (val('#f-cancel-by') != null) d.cancelBy = val('#f-cancel-by');
 }
 
 function renderSheet() {
@@ -579,6 +737,7 @@ function renderSheet() {
   if (!svc || !d) return;
   const cat = catById(svc.category);
   const existing = state.subs[svc.id];
+  const prevScroll = $('#sheet-root .sheet-body')?.scrollTop || 0;
 
   $('#sheet-root').innerHTML = `
     <div class="sheet-backdrop" data-action="close-sheet"></div>
@@ -621,6 +780,8 @@ function renderSheet() {
     </div>`;
 
   attachSheetHandlers(svc);
+  const body = $('#sheet-root .sheet-body');
+  if (body && prevScroll) body.scrollTop = prevScroll;
 }
 
 function renderOwnedForm(svc, d) {
@@ -685,6 +846,44 @@ function renderOwnedForm(svc, d) {
           ${BILLING_ROUTES.map(([v, l]) => `<option value="${v}" ${v === d.billedVia ? 'selected' : ''}>${esc(l)}</option>`).join('')}
         </select>
       </div>
+      <div class="field">
+        <label>Who actually watches it</label>
+        <div class="watcher-chips">
+          ${FAMILY.map((n) => `
+            <button type="button" class="wchip ${d.watchers.includes(n) ? 'on' : ''}"
+              data-action="toggle-watcher" data-name="${esc(n)}">${esc(n)}</button>`).join('')}
+        </div>
+        <div class="hint">${d.watchers.length
+          ? `Split ${d.watchers.length} ways — see who owes what on the Family tab.`
+          : 'Tap everyone who uses it and the Family tab will split the bill.'}</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-title mt-0" style="margin:0 0 0.2rem">Renewal &amp; rotation</div>
+      <div class="field">
+        <label>Billing date</label>
+        <input type="date" id="f-renewal" value="${esc(d.renewalDate || '')}">
+        <div class="hint">${renewalHint(d)}</div>
+      </div>
+      <div class="switch-row" style="margin-top:1rem">
+        <span>
+          <div class="sw-label">We rotate this one</div>
+          <div class="sw-sub">Subscribe, binge, cancel — we'll remind you</div>
+        </span>
+        <label class="switch">
+          <input type="checkbox" id="f-rotating" ${d.rotating ? 'checked' : ''}>
+          <span class="track"></span><span class="thumb"></span>
+        </label>
+      </div>
+      ${d.rotating ? `
+        <div class="field">
+          <label>Cancel by</label>
+          <input type="date" id="f-cancel-by" value="${esc(d.cancelBy || '')}">
+          <div class="hint">${d.cancelBy
+            ? `That's ${esc(relativeDay(d.cancelBy))} — it shows up on the home tab.`
+            : 'Set the date to stop paying and it lands on the home tab.'}</div>
+        </div>` : ''}
     </div>
 
     <div class="card">
@@ -786,6 +985,13 @@ async function saveSheet() {
     owner: d.owner || '',
     payer: d.payer || '',
     billedVia: d.billedVia || 'direct',
+    renewalDate: d.renewalDate || '',
+    rotating: !!d.rotating,
+    cancelBy: d.rotating ? (d.cancelBy || '') : '',
+    watchers: Array.isArray(d.watchers) ? d.watchers.filter((w) => FAMILY.includes(w)) : [],
+    // What the catalog said this plan cost when we confirmed it — the price
+    // watcher compares against this later.
+    priceSnapshot: defaultPrice(svc, d),
     login: {
       user: d.login.user || '',
       pass: d.login.pass || '',
@@ -850,6 +1056,14 @@ function attachTabHandlers() {
 }
 
 function attachSheetHandlers(svc) {
+  const rotating = $('#f-rotating');
+  if (rotating) {
+    rotating.addEventListener('change', () => {
+      captureSheetInputs();
+      state.draft.rotating = rotating.checked;
+      renderSheet();
+    });
+  }
   const owned = $('#f-owned');
   if (owned) {
     owned.addEventListener('change', () => {
@@ -927,6 +1141,36 @@ document.addEventListener('click', async (e) => {
       renderSheet();
       break;
 
+    case 'toggle-watcher': {
+      captureSheetInputs();
+      const name = btn.dataset.name;
+      const list = state.draft.watchers || [];
+      state.draft.watchers = list.includes(name)
+        ? list.filter((n) => n !== name)
+        : [...list, name];
+      renderSheet();
+      break;
+    }
+
+    case 'ack-prices': {
+      const drifted = priceAlerts(ownedEntries());
+      btn.disabled = true;
+      try {
+        for (const a of drifted) {
+          await state.store.saveSubscription(a.svc.id, {
+            ...a.sub,
+            priceSnapshot: defaultPrice(a.svc, a.sub),
+          });
+        }
+        toast(`Updated ${drifted.length} price${drifted.length === 1 ? '' : 's'}`);
+      } catch (err) {
+        console.error(err);
+        toast('Could not update — check your connection');
+      }
+      btn.disabled = false;
+      break;
+    }
+
     case 'toggle-pass': {
       captureSheetInputs();
       state.showPass = !state.showPass;
@@ -964,20 +1208,81 @@ document.addEventListener('click', async (e) => {
 
 // Example data for `?demo=1` (preview mode only, never persisted) — lets you
 // see the app populated before the family fills in the real thing.
+// Relative to today so the demo always looks live.
+const demoDay = (offset) => {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return todayISO(d);
+};
+
 const DEMO_SUBS = {
-  'netflix': { owned: true, tierId: 'standard', cycle: 'monthly', customPrice: null, owner: 'BJ', payer: 'BJ', billedVia: 'direct', login: { user: 'layherfam@gmail.com', pass: 'example123', pin: '' }, twofa: '', notes: '' },
-  'prime-video': { owned: true, tierId: 'prime-annual', cycle: 'annual', customPrice: null, owner: 'Jerry', payer: 'Jerry', billedVia: 'direct', login: { user: 'jerry@example.com', pass: 'example123', pin: '' }, twofa: 'Codes text to Jerry’s phone', notes: 'The consolidation hub' },
-  'hbo-max': { owned: true, tierId: 'standard', cycle: 'monthly', customPrice: 18.49, owner: 'Jerry', payer: 'Danny', billedVia: 'prime-channel', login: { user: 'jerry@example.com', pass: '(same as Prime)', pin: '' }, twofa: '', notes: 'Watch through the Prime Video app' },
-  'disney-plus': { owned: true, tierId: 'basic', cycle: 'monthly', customPrice: null, owner: 'Tabitha', payer: 'Tabitha', billedVia: 'direct', login: { user: 'tabby@example.com', pass: 'example123', pin: '' }, twofa: '', notes: '' },
-  'youtube-tv': { owned: true, tierId: 'base', cycle: 'monthly', customPrice: null, owner: 'Matt', payer: 'Matt', billedVia: 'google', login: { user: 'matt@example.com', pass: 'example123', pin: '' }, twofa: '', notes: '' },
-  'paramount-plus': { owned: true, tierId: 'essential', cycle: 'monthly', customPrice: null, owner: 'Jerry', payer: 'Amanda', billedVia: 'prime-channel', login: { user: 'jerry@example.com', pass: '(same as Prime)', pin: '' }, twofa: '', notes: '' },
-  'starz': { owned: true, tierId: 'monthly', cycle: 'monthly', customPrice: 2.99, owner: 'Patty', payer: 'Patty', billedVia: 'direct', login: { user: 'patty@example.com', pass: 'example123', pin: '' }, twofa: '', notes: 'On a promo rate until November' },
+  'netflix': {
+    owned: true, tierId: 'standard', cycle: 'monthly', customPrice: null,
+    owner: 'BJ', payer: 'BJ', billedVia: 'direct',
+    renewalDate: demoDay(3), rotating: false, cancelBy: '',
+    watchers: ['BJ', 'Patty', 'Jerry', 'Peyton'],
+    priceSnapshot: 17.99, // deliberately stale so the price watcher has something to say
+    login: { user: 'layherfam@gmail.com', pass: 'example123', pin: '' }, twofa: '', notes: '',
+  },
+  'prime-video': {
+    owned: true, tierId: 'prime-annual', cycle: 'annual', customPrice: null,
+    owner: 'Jerry', payer: 'Jerry', billedVia: 'direct',
+    renewalDate: demoDay(52), rotating: false, cancelBy: '',
+    watchers: ['Jerry', 'Patty', 'BJ', 'Tabitha', 'Danny', 'Nicki', 'Amanda', 'Matt', 'Peyton'],
+    priceSnapshot: 139,
+    login: { user: 'jerry@example.com', pass: 'example123', pin: '' },
+    twofa: 'Codes text to Jerry’s phone', notes: 'The consolidation hub',
+  },
+  'hbo-max': {
+    owned: true, tierId: 'standard', cycle: 'monthly', customPrice: 18.49,
+    owner: 'Jerry', payer: 'Danny', billedVia: 'prime-channel',
+    renewalDate: demoDay(6), rotating: false, cancelBy: '',
+    watchers: ['Danny', 'Nicki', 'Jerry'],
+    priceSnapshot: 18.49,
+    login: { user: 'jerry@example.com', pass: '(same as Prime)', pin: '' },
+    twofa: '', notes: 'Watch through the Prime Video app',
+  },
+  'disney-plus': {
+    owned: true, tierId: 'basic', cycle: 'monthly', customPrice: null,
+    owner: 'Tabitha', payer: 'Tabitha', billedVia: 'direct',
+    renewalDate: demoDay(11), rotating: false, cancelBy: '',
+    watchers: ['Tabitha', 'Matt', 'Peyton'],
+    priceSnapshot: 11.99,
+    login: { user: 'tabby@example.com', pass: 'example123', pin: '' }, twofa: '', notes: '',
+  },
+  'youtube-tv': {
+    owned: true, tierId: 'base', cycle: 'monthly', customPrice: null,
+    owner: 'Matt', payer: 'Matt', billedVia: 'google',
+    renewalDate: demoDay(1), rotating: false, cancelBy: '',
+    watchers: ['Matt', 'Amanda', 'Jerry', 'Patty'],
+    priceSnapshot: 82.99,
+    login: { user: 'matt@example.com', pass: 'example123', pin: '' }, twofa: '', notes: '',
+  },
+  'paramount-plus': {
+    owned: true, tierId: 'essential', cycle: 'monthly', customPrice: null,
+    owner: 'Jerry', payer: 'Amanda', billedVia: 'prime-channel',
+    renewalDate: demoDay(9), rotating: false, cancelBy: '',
+    watchers: ['Amanda', 'Jerry'],
+    priceSnapshot: 8.99,
+    login: { user: 'jerry@example.com', pass: '(same as Prime)', pin: '' }, twofa: '', notes: '',
+  },
+  'starz': {
+    owned: true, tierId: 'monthly', cycle: 'monthly', customPrice: 2.99,
+    owner: 'Patty', payer: 'Patty', billedVia: 'direct',
+    renewalDate: demoDay(20), rotating: true, cancelBy: demoDay(4),
+    watchers: ['Patty', 'Nicki'],
+    priceSnapshot: 11.99,
+    login: { user: 'patty@example.com', pass: 'example123', pin: '' },
+    twofa: '', notes: 'On a promo rate — cancel before it jumps to full price',
+  },
 };
 
 async function main() {
   const params = new URLSearchParams(location.search);
   const wantedTab = params.get('tab');
   if (['ours', 'all', 'family'].includes(wantedTab)) state.tab = wantedTab;
+  // Set before the store starts pushing updates so onSubs honors it.
+  state.demo = params.get('demo') === '1';
   state.store = await createStore({
     onAuth(user) { state.user = user; },
     onAccess(access) {
@@ -985,7 +1290,7 @@ async function main() {
       render();
     },
     onSubs(subs) {
-      state.subs = subs;
+      state.subs = state.demo ? { ...DEMO_SUBS, ...subs } : subs;
       // Never clobber an open editor — the list behind it updates on close.
       if (!state.sheetId) render();
     },
@@ -995,9 +1300,8 @@ async function main() {
     },
   });
   state.mode = state.store.mode;
-  if (state.mode === 'local' && params.get('demo') === '1') {
-    state.subs = { ...DEMO_SUBS };
-  }
+  if (state.mode !== 'local') state.demo = false;   // real data always wins
+  if (state.demo) state.subs = { ...DEMO_SUBS, ...state.subs };
   if (state.store.warning) toast(state.store.warning);
   render();
 

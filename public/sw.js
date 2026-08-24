@@ -1,7 +1,7 @@
 // Layher Streaming service worker.
 // Network-first for everything, falling back to cache when offline, so the
 // family always sees fresh data but the app shell still opens with no signal.
-const CACHE = 'layher-streaming-v1';
+const CACHE = 'layher-streaming-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
