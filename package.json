@@ -5,7 +5,7 @@
   "description": "The Layher family streaming HQ \u2014 who owns what, what it costs, and how to log in.",
   "type": "module",
   "scripts": {
-    "test": "node --test test/lib.test.js",
+    "test": "node --test test/lib.test.js test/imports.test.js",
     "serve": "cd public && python3 -m http.server 8080",
     "deploy": "firebase deploy",
     "test:browser": "node test/browser.mjs"

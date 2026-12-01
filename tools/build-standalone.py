@@ -43,6 +43,8 @@ store += ('\n\n// This build is the local sandbox only: no Firebase, no family d
 
 app = read('app.js')
 app = re.sub(r"^import \{[\s\S]*?\} from '\./(data|store|lib)\.js';\n", '', app, flags=re.M)
+app = app.replace("import { applyImports } from './imports.js';\n",
+                  "const applyImports = async () => [];   // sandbox: never writes family data\n")
 assert 'import ' not in app, 'an import survived the strip'
 app = app[:app.index('// Offline shell + add-to-home-screen support')].rstrip() + '\n'
 app = app.replace("state.demo = params.get('demo') === '1';",

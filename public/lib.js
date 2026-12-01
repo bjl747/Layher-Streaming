@@ -75,6 +75,12 @@ export function relativeDay(iso, from = todayISO()) {
 
 /* ───────────────────────────── Settle up ───────────────────────────── */
 
+// A bill can be paid by a couple, written "BJ & Tabitha". Returns the people
+// behind a payer label, so each can be credited an even share.
+export function payersOf(payer) {
+  return String(payer || '').split('&').map((p) => p.trim()).filter(Boolean);
+}
+
 // Given [{ service, payer, cost, watchers }], work out who is up and who is
 // down each month, then the fewest payments that square everyone away.
 export function settleUp(items) {
@@ -90,7 +96,8 @@ export function settleUp(items) {
     if (!it.payer || !(it.cost > 0)) continue;
     if (!watchers.length) { unsplit.push(it); continue; }
     counted.push(it);
-    add(paid, it.payer, it.cost);
+    const payers = payersOf(it.payer);
+    for (const p of payers) add(paid, p, it.cost / payers.length);
     const share = it.cost / watchers.length;
     for (const w of watchers) add(owed, w, share);
   }

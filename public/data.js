@@ -13,6 +13,13 @@ export const FAMILY = [
   'Jerry', 'Patty', 'BJ', 'Tabitha', 'Danny', 'Nicki', 'Amanda', 'Matt', 'Peyton',
 ];
 
+// Couples who split a bill between them. Each shows up as its own "Who pays"
+// choice (e.g. "BJ & Tabitha"), and the cost is shared evenly between the two
+// on the Family tab and in settle-up.
+export const COUPLES = [
+  ['BJ', 'Tabitha'],
+];
+
 export const CATEGORIES = [
   { id: 'major', name: 'The Big Ones' },
   { id: 'livetv', name: 'Live TV & Cable Replacements' },
@@ -97,7 +104,7 @@ export const SERVICES = [
       { id: 'premium', name: 'Premium', monthly: 22.99, annual: 229.99, notes: 'No ads · 4K · 4 streams' },
     ],
     addOns: [],
-    primeChannel: { monthly: 18.49, notes: 'Standard (ad-free) via Prime; the $10.99 with-ads tier is offered there too.' },
+    primeChannel: { monthly: 18.49, notes: 'Standard (ad-free) via Prime. Basic with Ads ($10.99) and Premium 4K ($22.99) are offered there too.' },
     notes: 'Went Max → back to HBO Max in 2025. Same app, new-old name. Prices last raised Oct 2025.',
   },
   {
@@ -135,7 +142,7 @@ export const SERVICES = [
     addOns: [
       { name: 'Apple One bundle', monthly: 19.95, notes: 'Apple TV + Music + Arcade + iCloud, from $19.95/mo' },
     ],
-    primeChannel: { monthly: 12.99, notes: 'Same price via Prime — handy for one-login TVs. A Prime-only Apple TV + Peacock bundle runs $19.99/mo.' },
+    primeChannel: { monthly: 14.99, notes: 'Amazon bills $14.99/mo for the channel (per our Dec 2026 statement) — $2 more than going direct. A Prime-only Apple TV + Peacock bundle runs $19.99/mo.' },
     notes: 'Dropped the “+” in 2025 — it’s just “Apple TV” now. Direct Apple TV + Peacock bundle: $14.99/mo.',
   },
   {
@@ -501,6 +508,28 @@ export const SERVICES = [
     addOns: [],
     primeChannel: { monthly: 7.99, notes: '' },
     notes: 'Already announced: monthly goes to $8.99 on Sept 16, 2026.',
+  },
+  {
+    id: 'pure-flix', name: 'Great American Pure Flix', category: 'specialty',
+    color: '#0B2C5C', logo: '', logoBg: 'dark',   // no logo file yet — shows initials
+    blurb: 'Faith & family movies, series and Great American originals',
+    tiers: [
+      { id: 'monthly', name: 'Great American Pure Flix', monthly: 9.99, annual: null, notes: 'No ads · family-friendly movies & series' },
+    ],
+    addOns: [],
+    primeChannel: { monthly: 9.99, notes: 'Same price as the Prime Video Channel.' },
+    notes: 'Pure Flix merged with Great American Media in 2024 — same service, longer name.',
+  },
+  {
+    id: 'pbs-kids', name: 'PBS KIDS', category: 'specialty',
+    color: '#2638C4', logo: 'logos/pbs.svg', logoBg: 'light',
+    blurb: 'Daniel Tiger, Wild Kratts & the whole PBS KIDS library, ad-free',
+    tiers: [
+      { id: 'monthly', name: 'PBS KIDS', monthly: 4.99, annual: null, notes: 'Full PBS KIDS library · no ads · downloads' },
+    ],
+    addOns: [],
+    primeChannel: { monthly: 4.99, notes: 'Sold as an Amazon Prime Video Channel.' },
+    notes: 'The free PBS KIDS app has a rotating selection; the channel unlocks the full back catalog.',
   },
   {
     id: 'bet-plus', name: 'BET+', category: 'specialty',

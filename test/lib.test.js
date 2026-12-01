@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  todayISO, parseISO, nextCharge, daysUntil, relativeDay, fmtDate, settleUp, priceDrift,
+  todayISO, parseISO, nextCharge, daysUntil, relativeDay, fmtDate, settleUp, priceDrift, payersOf,
 } from '../public/lib.js';
 
 const T = '2026-08-23';
@@ -92,4 +92,22 @@ test('priceDrift only fires on a real change', () => {
   assert.equal(priceDrift(null, 9.99), null);
   assert.deepEqual(priceDrift(19.99, 17.99), { was: 17.99, now: 19.99, diff: 2, up: true });
   assert.equal(priceDrift(5.99, 7.99).up, false);
+});
+
+test('payersOf splits a couple into two people', () => {
+  assert.deepEqual(payersOf('BJ & Tabitha'), ['BJ', 'Tabitha']);
+  assert.deepEqual(payersOf('Jerry'), ['Jerry']);
+  assert.deepEqual(payersOf(''), []);
+});
+
+test('settleUp credits a couple-paid bill half to each', () => {
+  const { balances } = settleUp([
+    { service: 'HBO Max', payer: 'BJ & Tabitha', cost: 20, watchers: ['BJ', 'Tabitha'] },
+  ]);
+  const bj = balances.find((b) => b.name === 'BJ');
+  const tab = balances.find((b) => b.name === 'Tabitha');
+  assert.equal(bj.paid, 10);
+  assert.equal(tab.paid, 10);
+  assert.equal(Math.round(bj.net * 100), 0);
+  assert.ok(!balances.some((b) => b.name === 'BJ & Tabitha'));
 });

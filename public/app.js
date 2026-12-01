@@ -2,13 +2,14 @@
 // Vanilla JS, no build step. Data catalog lives in data.js, persistence in store.js.
 
 import {
-  SERVICES, CATEGORIES, FAMILY, PRICES_VERIFIED, BUNDLE_NOTES,
+  SERVICES, CATEGORIES, FAMILY, COUPLES, PRICES_VERIFIED, BUNDLE_NOTES,
 } from './data.js';
 import { createStore } from './store.js';
 import {
   todayISO, nextCharge, daysUntil, relativeDay, fmtDate, settleUp, priceDrift,
-  isPrimaryAdmin,
+  isPrimaryAdmin, payersOf,
 } from './lib.js';
+import { applyImports } from './imports.js';
 
 /* ─────────────────────────────── State ─────────────────────────────── */
 
@@ -39,7 +40,8 @@ const BILLING_ROUTES = [
   ['other', 'Other'],
 ];
 
-const OWNER_OPTIONS = [...FAMILY, 'Shared', 'Other'];
+const COUPLE_LABELS = COUPLES.map((c) => c.join(' & '));
+const OWNER_OPTIONS = [...FAMILY, ...COUPLE_LABELS, 'Shared', 'Other'];
 
 const MEMBER_COLORS = [
   '#8b7bff', '#5ac8fa', '#34d399', '#fbbf24', '#f87171',
@@ -159,6 +161,9 @@ window.__logoFail = (img) => {
 };
 
 function logoTile(svc, cls = '') {
+  if (!svc.logo) {
+    return `<span class="logo-tile mono ${cls}" style="background:${esc(svc.color || '#334')}">${esc(initialsFor(svc.name))}</span>`;
+  }
   const dark = svc.logoBg === 'dark';
   const bg = dark ? ` style="background:${esc(svc.color || '#222')}"` : '';
   return `
@@ -424,8 +429,13 @@ function renderOursTab() {
   const rotations = rotationWatch(owned);
   const undated = owned.filter((e) => !e.sub.renewalDate).length;
 
+  const byCost = (a, b) => monthlyCost(b.svc, b.sub) - monthlyCost(a.svc, a.sub);
+  const isChannel = (e) => e.sub.billedVia === 'prime-channel';
+  const primeGroups = primeChannelGroups(owned.filter(isChannel).sort(byCost), owned);
+  const hub = new Set(primeGroups.map((g) => g.hub).filter(Boolean));
   const rows = owned
-    .sort((a, b) => monthlyCost(b.svc, b.sub) - monthlyCost(a.svc, a.sub))
+    .filter((e) => !isChannel(e) && !hub.has(e))
+    .sort(byCost)
     .map((e) => renderOwnedRow(e.svc, e.sub))
     .join('');
 
@@ -494,30 +504,74 @@ function renderOursTab() {
       </div>` : ''}
 
     <div class="section-title"><span>What we have</span><span class="count">${owned.length}</span></div>
-    ${rows
-      ? `<div class="svc-list">${rows}</div>`
-      : `<div class="empty"><span class="big">📺</span>Nothing marked yet.<br>Head to <b>All Services</b> and tap what the family already has.</div>`}
+    ${rows ? `<div class="svc-list">${rows}</div>` : ''}
+    ${primeGroups.map(renderPrimeGroup).join('')}
+    ${owned.length ? '' : `<div class="empty"><span class="big">📺</span>Nothing marked yet.<br>Head to <b>All Services</b> and tap what the family already has.</div>`}
     ${owned.length && undated ? `
       <p class="verified-note">${undated} service${undated === 1 ? ' has no' : 's have no'} billing date yet — add one and it shows up under “Charging soon”.</p>` : ''}
     <p class="verified-note">Prices last verified ${esc(PRICES_VERIFIED)}. Tap any service to record what we actually pay.</p>`;
 }
 
-function renderOwnedRow(svc, sub) {
+// Channels billed through Amazon, grouped by whose Prime account they live in.
+// The family's Prime Video subscription with the same owner sits at the top
+// of its group as the "hub".
+function primeChannelGroups(channels, owned) {
+  const groups = new Map();
+  for (const e of channels) {
+    const owner = e.sub.owner || '';
+    if (!groups.has(owner)) groups.set(owner, []);
+    groups.get(owner).push(e);
+  }
+  return [...groups.entries()].map(([owner, items]) => ({
+    owner,
+    items,
+    hub: owned.find((e) => e.svc.id === 'prime-video' && (e.sub.owner || '') === owner) || null,
+    total: items.reduce((sum, e) => sum + monthlyCost(e.svc, e.sub), 0),
+  }));
+}
+
+const primeAccountName = (owner) => (owner ? `${owner}’s Prime Video` : 'Prime Video');
+
+function renderPrimeGroup(g) {
+  const payers = [...new Set(g.items.map((e) => e.sub.payer || e.sub.owner).filter(Boolean))];
+  return `
+    <div class="prime-group">
+      <div class="prime-group-head">
+        <span class="pg-ic">📦</span>
+        <span class="pg-main">
+          <b>Inside ${esc(primeAccountName(g.owner))}</b>
+          <small>${g.items.length} channel${g.items.length === 1 ? '' : 's'} · billed by Amazon${payers.length ? ` · ${esc(payers.join(', '))} pay${payers.length === 1 && !payers[0].includes('&') ? 's' : ''}` : ''}</small>
+        </span>
+        <span class="pg-total">+${fmtMoney(g.total)}<small>/mo</small></span>
+      </div>
+      <div class="svc-list">
+        ${g.hub ? renderOwnedRow(g.hub.svc, g.hub.sub) : ''}
+        ${g.items.map((e) => renderOwnedRow(e.svc, e.sub, { channel: true })).join('')}
+      </div>
+      <p class="pg-note">Watch these in the Prime Video app${g.owner ? ` signed in as ${esc(g.owner)}` : ''} — no separate logins.</p>
+    </div>`;
+}
+
+function renderOwnedRow(svc, sub, { channel = false } = {}) {
   const tier = tierOf(svc, sub.tierId);
   const cost = monthlyCost(svc, sub);
   const owner = sub.owner || '';
   const badges = [
-    sub.billedVia === 'prime-channel' ? '<span class="badge prime">via Prime</span>' : '',
+    sub.billedVia === 'prime-channel' && !channel ? '<span class="badge prime">via Prime</span>' : '',
     sub.cycle === 'annual' ? '<span class="badge annual">annual</span>' : '',
     sub.rotating ? '<span class="badge rotate">rotating</span>' : '',
   ].join('');
   const nextDate = sub.renewalDate ? nextCharge(sub.renewalDate, sub.cycle) : null;
+  const payer = sub.payer || owner;
+  const who = channel
+    ? (payer ? ` · ${payer} pay${payersOf(payer).length > 1 ? '' : 's'}` : '')
+    : (owner ? ` · ${owner}’s account` : '');
   return `
     <button class="svc-row" data-action="open" data-id="${esc(svc.id)}">
       ${logoTile(svc)}
       <span class="svc-main">
         <span class="svc-name"><span class="nm">${esc(svc.name)}</span>${badges}</span>
-        <span class="svc-sub">${esc(tier ? tier.name : '')}${owner ? ` · ${esc(owner)}’s account` : ''}</span>
+        <span class="svc-sub">${esc(tier ? tier.name : '')}${esc(who)}</span>
       </span>
       <span class="svc-right">
         <span class="svc-price">${cost > 0 ? `${fmtMoney(cost)}<small>/mo</small>` : '<span class="svc-price free">FREE</span>'}</span>
@@ -584,10 +638,14 @@ function renderFamilyTab() {
   const owned = ownedEntries();
 
   const memberCards = FAMILY.map((name) => {
-    const pays = owned.filter((e) => (e.sub.payer || e.sub.owner) === name);
-    const owns = owned.filter((e) => e.sub.owner === name);
-    const total = pays.reduce((s, e) => s + monthlyCost(e.svc, e.sub), 0);
-    const chips = pays.map((e) => `<span class="chip subtle">${esc(e.svc.name)}</span>`).join('');
+    const payersFor = (e) => payersOf(e.sub.payer || e.sub.owner);
+    const pays = owned.filter((e) => payersFor(e).includes(name));
+    const owns = owned.filter((e) => payersOf(e.sub.owner).includes(name));
+    const total = pays.reduce((s, e) => s + monthlyCost(e.svc, e.sub) / payersFor(e).length, 0);
+    const chips = pays.map((e) => {
+      const split = payersFor(e).length > 1;
+      return `<span class="chip subtle">${esc(e.svc.name)}${split ? ' <small class="muted">½</small>' : ''}</span>`;
+    }).join('');
     return `
       <div class="card member-card-wrap">
         <div class="member-card">
@@ -790,8 +848,9 @@ function renderSheet() {
             </label>
           </div>
         </div>
+        ${svc.id === 'prime-video' ? renderPrimeChannelsCard(d) : ''}
         ${d.owned ? renderOwnedForm(svc, d) : renderCatalogInfo(svc)}
-        ${renderPrimeCallout(svc)}
+        ${renderPrimeCallout(svc, state.subs[svc.id])}
         ${svc.notes ? `<p class="addon-note">${esc(svc.notes)}</p>` : ''}
         ${existing?.updatedAt && fmtWhen(existing.updatedAt) ? `
           <p class="meta-note">Last updated ${esc(fmtWhen(existing.updatedAt))}${existing.updatedBy ? ` by ${esc(existing.updatedBy)}` : ''}</p>` : ''}
@@ -977,8 +1036,37 @@ function renderCatalogInfo(svc) {
     </div>`;
 }
 
-function renderPrimeCallout(svc) {
+// On the Prime Video sheet: every channel riding on this Amazon account.
+function renderPrimeChannelsCard(d) {
+  const owner = d.owner || '';
+  const channels = ownedEntries().filter((e) =>
+    e.sub.billedVia === 'prime-channel' && (!owner || (e.sub.owner || '') === owner));
+  if (!channels.length) return '';
+  const total = channels.reduce((sum, e) => sum + monthlyCost(e.svc, e.sub), 0);
+  return `
+    <div class="card">
+      <div class="section-title mt-0" style="margin:0 0 0.2rem">📦 Channels on this account</div>
+      <ul class="price-table">
+        ${channels.map((e) => `
+          <li>
+            <span class="t-name">${esc(e.svc.name)}<span class="t-notes">${esc(e.sub.payer || e.sub.owner || '')}${e.sub.renewalDate ? ` · renews ${esc(fmtDate(nextCharge(e.sub.renewalDate, e.sub.cycle)))}` : ''}</span></span>
+            <span class="t-price">${fmtMoney(monthlyCost(e.svc, e.sub))}<small>/mo</small></span>
+          </li>`).join('')}
+      </ul>
+      <p class="hint" style="margin:0.5rem 0 0">Channels add ${fmtMoney(total)}/mo on top of Prime itself.</p>
+    </div>`;
+}
+
+function renderPrimeCallout(svc, sub) {
   if (!svc.primeChannel) return '';
+  if (sub && sub.owned && sub.billedVia === 'prime-channel') {
+    return `
+    <div class="prime-callout">
+      <span class="pc-ic">📦</span>
+      <span><b>Lives inside ${esc(primeAccountName(sub.owner))}.</b> Billed by Amazon — open the Prime Video
+        app${sub.owner ? ` signed in as ${esc(sub.owner)}` : ''} to watch. To cancel, go to Amazon → Your Prime Video Channels.</span>
+    </div>`;
+  }
   const pc = svc.primeChannel;
   return `
     <div class="prime-callout">
@@ -1025,6 +1113,8 @@ async function saveSheet() {
     },
     twofa: d.twofa || '',
     notes: d.notes || '',
+    // Keep the importTag stamp so a one-time catch-up never overwrites this edit.
+    ...(d.importTag ? { importTag: d.importTag } : {}),
   };
 
   try {
@@ -1252,7 +1342,7 @@ const DEMO_SUBS = {
   },
   'prime-video': {
     owned: true, tierId: 'prime-annual', cycle: 'annual', customPrice: null,
-    owner: 'Jerry', payer: 'Jerry', billedVia: 'direct',
+    owner: 'BJ', payer: 'BJ', billedVia: 'direct',
     renewalDate: demoDay(52), rotating: false, cancelBy: '',
     watchers: ['Jerry', 'Patty', 'BJ', 'Tabitha', 'Danny', 'Nicki', 'Amanda', 'Matt', 'Peyton'],
     priceSnapshot: 139,
@@ -1261,7 +1351,7 @@ const DEMO_SUBS = {
   },
   'hbo-max': {
     owned: true, tierId: 'standard', cycle: 'monthly', customPrice: 18.49,
-    owner: 'Jerry', payer: 'Danny', billedVia: 'prime-channel',
+    owner: 'BJ', payer: 'BJ & Tabitha', billedVia: 'prime-channel',
     renewalDate: demoDay(6), rotating: false, cancelBy: '',
     watchers: ['Danny', 'Nicki', 'Jerry'],
     priceSnapshot: 18.49,
@@ -1286,7 +1376,7 @@ const DEMO_SUBS = {
   },
   'paramount-plus': {
     owned: true, tierId: 'essential', cycle: 'monthly', customPrice: null,
-    owner: 'Jerry', payer: 'Amanda', billedVia: 'prime-channel',
+    owner: 'BJ', payer: 'Amanda', billedVia: 'prime-channel',
     renewalDate: demoDay(9), rotating: false, cancelBy: '',
     watchers: ['Amanda', 'Jerry'],
     priceSnapshot: 8.99,
@@ -1320,6 +1410,12 @@ async function main() {
     },
     onSubs(subs) {
       state.subs = state.demo ? { ...DEMO_SUBS, ...subs } : subs;
+      if (!state.importsChecked && state.store && state.store.mode === 'firebase') {
+        state.importsChecked = true;
+        applyImports(state.store, subs)
+          .then((added) => { if (added.length) toast(`Added ${added.join(', ')}`); })
+          .catch((err) => console.error('catch-up failed', err));
+      }
       // Never clobber an open editor — the list behind it updates on close.
       if (!state.sheetId) render();
     },

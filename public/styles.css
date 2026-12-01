@@ -23,6 +23,7 @@
   --tile: #ffffff;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
   --radius: 18px;
+  --prime-ink: #ffb84d;
   --radius-sm: 12px;
   color-scheme: dark;
 }
@@ -40,6 +41,7 @@
     --border: rgba(23, 32, 47, 0.1);
     --tile: #ffffff;
     --shadow: 0 10px 30px rgba(23, 32, 47, 0.12);
+    --prime-ink: #a35400;
     color-scheme: light;
   }
 }
@@ -465,6 +467,22 @@ textarea { resize: vertical; min-height: 4.2rem; }
 }
 .prime-callout b { color: #ffb84d; }
 .prime-callout .pc-ic { flex: none; font-size: 1rem; }
+
+/* Channels that live inside a Prime Video account */
+.prime-group {
+  margin-top: 0.9rem; padding: 0.75rem;
+  border-radius: var(--radius);
+  background: rgba(255, 153, 0, 0.07);
+  border: 1px solid rgba(255, 153, 0, 0.35);
+}
+.prime-group-head { display: flex; align-items: center; gap: 0.6rem; margin: 0 0.15rem 0.7rem; }
+.prime-group-head .pg-ic { font-size: 1.2rem; flex: none; }
+.prime-group-head .pg-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.prime-group-head .pg-main b { color: var(--prime-ink); font-size: 0.98rem; }
+.prime-group-head .pg-main small { color: var(--text-soft); font-size: 0.78rem; }
+.prime-group-head .pg-total { font-weight: 800; white-space: nowrap; }
+.prime-group-head .pg-total small { font-size: 0.75rem; font-weight: 600; color: var(--text-soft); }
+.prime-group .pg-note { margin: 0.6rem 0.15rem 0; font-size: 0.76rem; color: var(--text-faint); }
 
 .addon-note { font-size: 0.78rem; color: var(--text-soft); margin-top: 0.5rem; }
 .addon-note b { color: var(--text); }
