@@ -7,6 +7,7 @@
 //     usable before Firebase is set up, and nothing here breaks offline.
 
 import { firebaseConfig } from './firebase-config.js';
+import { isPrimaryAdmin, normalizeEmail } from './lib.js';
 
 const LS_KEY = 'layher-streaming/subscriptions';
 const SDK = 'https://www.gstatic.com/firebasejs/12.1.0';
@@ -150,6 +151,25 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
     );
   };
 
+  // First run: the primary admin adds themselves, so the allowlist never has
+  // to be seeded by hand in the Firebase console. The rules allow this for
+  // exactly one address — for anyone else the write is refused and they land
+  // on the normal "ask someone to add you" screen.
+  const bootstrapAdmin = async (email, user) => {
+    try {
+      await setDoc(doc(db, 'allowlist', email), {
+        name: (user && user.displayName) || 'BJ',
+        role: 'admin',
+        addedBy: 'bootstrap',
+        addedAt: serverTimestamp(),
+      });
+      return true;
+    } catch (err) {
+      console.error('admin bootstrap failed', err);
+      return false;
+    }
+  };
+
   const checkAccess = async (user) => {
     onAccess('loading');
     try {
@@ -159,9 +179,14 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
       if (snap.exists()) {
         onAccess('ok');
         startWatches();
-      } else {
-        onAccess('pending');
+        return;
       }
+      if (isPrimaryAdmin(email) && await bootstrapAdmin(email, user)) {
+        onAccess('ok');
+        startWatches();
+        return;
+      }
+      onAccess('pending');
     } catch (err) {
       console.error('access check failed', err);
       onAccess(err.code === 'permission-denied' ? 'pending' : 'error');
@@ -231,7 +256,12 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
       });
     },
     async removeFamilyEmail(email) {
-      await deleteDoc(doc(db, 'allowlist', String(email).toLowerCase()));
+      const id = normalizeEmail(email);
+      if (isPrimaryAdmin(id)) throw new Error('The primary admin can\u2019t be removed.');
+      if (!isPrimaryAdmin(auth.currentUser && auth.currentUser.email)) {
+        throw new Error('Only the primary admin can remove family members.');
+      }
+      await deleteDoc(doc(db, 'allowlist', id));
     },
   };
 }

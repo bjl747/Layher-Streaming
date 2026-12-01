@@ -139,3 +139,15 @@ export function priceDrift(stickerNow, snapshot) {
   if (Math.abs(now - was) < 0.005) return null;
   return { was, now, diff: now - was, up: now > was };
 }
+
+/* ──────────────────────────── Access roles ──────────────────────────── */
+
+// The family's primary admin. Their allowlist entry can't be removed or
+// edited by anyone else, they're the only one who can remove members, and
+// they can add themselves on first sign-in so the list never needs a trip to
+// the Firebase console. Mirrored in firestore.rules — change both together.
+export const PRIMARY_ADMIN = 'ben.layher@gmail.com';
+
+export const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
+
+export const isPrimaryAdmin = (email) => normalizeEmail(email) === PRIMARY_ADMIN;

@@ -263,6 +263,7 @@ textarea { resize: vertical; min-height: 4.2rem; }
 .badge.owned { color: var(--good); border-color: color-mix(in srgb, var(--good) 45%, transparent); background: color-mix(in srgb, var(--good) 12%, transparent); }
 .badge.prime { color: #ff9900; border-color: rgba(255, 153, 0, 0.45); background: rgba(255, 153, 0, 0.12); }
 .badge.annual { color: var(--accent-2); border-color: color-mix(in srgb, var(--accent-2) 45%, transparent); background: color-mix(in srgb, var(--accent-2) 12%, transparent); }
+.badge.admin { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 
 /* Search */
 .search-wrap { position: sticky; top: calc(62px + env(safe-area-inset-top)); z-index: 10; padding: 0.7rem 0 0.2rem; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }

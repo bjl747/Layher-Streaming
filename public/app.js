@@ -7,6 +7,7 @@ import {
 import { createStore } from './store.js';
 import {
   todayISO, nextCharge, daysUntil, relativeDay, fmtDate, settleUp, priceDrift,
+  isPrimaryAdmin,
 } from './lib.js';
 
 /* ─────────────────────────────── State ─────────────────────────────── */
@@ -631,22 +632,33 @@ function renderFamilyTab() {
         <p class="hint" style="margin-top:0.7rem">Not split — nobody marked as watching: ${unsplit.map((u) => esc(u.service)).join(', ')}.</p>` : ''}
     </div>`;
 
+  const viewerIsAdmin = isPrimaryAdmin(state.user && state.user.email);
+
   const accessSection = state.mode === 'firebase' ? `
     <div class="section-title"><span>Who can open this app</span><span class="count">${state.allowlist.length}</span></div>
     <div class="card">
       ${state.allowlist.length
-        ? state.allowlist.map((a) => `
+        ? state.allowlist.map((a) => {
+          const admin = isPrimaryAdmin(a.email);
+          return `
           <div class="access-row">
             <span class="em">${esc(a.email)}${a.name ? `<small>${esc(a.name)}</small>` : ''}</span>
-            <button class="icon-btn danger" data-action="remove-email" data-email="${esc(a.email)}" aria-label="Remove ${esc(a.email)}">${icon('x', 16)}</button>
-          </div>`).join('')
+            ${admin ? '<span class="badge admin">Admin</span>' : ''}
+            ${viewerIsAdmin && !admin
+              ? `<button class="icon-btn danger" data-action="remove-email" data-email="${esc(a.email)}" aria-label="Remove ${esc(a.email)}">${icon('x', 16)}</button>`
+              : ''}
+          </div>`;
+        }).join('')
         : '<p class="muted" style="margin:0;font-size:0.87rem">No emails yet — add the family below.</p>'}
       <form class="add-email-form" id="add-email-form">
         <input type="email" id="new-email" placeholder="family@gmail.com" required>
         <input type="text" id="new-email-name" placeholder="Name (optional)">
         <button class="btn primary sm" type="submit">Add</button>
       </form>
-      <p class="field-hint muted" style="font-size:0.75rem;margin:0.6rem 0 0">Anyone listed here can sign in with that Google account and see everything — including logins.</p>
+      <p class="field-hint muted" style="font-size:0.75rem;margin:0.6rem 0 0">Anyone listed here can sign in with that Google account and see everything — including logins.
+        ${viewerIsAdmin
+          ? 'You\u2019re the primary admin, so you\u2019re the only one who can remove people.'
+          : 'Anyone can add a member; only the primary admin can remove one.'}</p>
     </div>` : `
     <div class="section-title"><span>Who can open this app</span></div>
     <div class="card">
@@ -1211,7 +1223,7 @@ document.addEventListener('click', async (e) => {
       const email = btn.dataset.email;
       if (confirm(`Remove ${email}? They won't be able to open the app.`)) {
         try { await state.store.removeFamilyEmail(email); toast(`${email} removed`); }
-        catch (err) { console.error(err); toast('Could not remove that email'); }
+        catch (err) { console.error(err); toast(err.message || 'Could not remove that email'); }
       }
       break;
     }
