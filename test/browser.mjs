@@ -234,6 +234,30 @@ ok('…warns against signing up again in the other app', chan.includes('starts a
 ok('…and shows BJ’s Amazon login instead of a separate one', chan.includes('bj-amazon@example.com') && !chan.includes('amz-secret'));
 ok('the Prime channel’s own form asks for no username or password', (await page.$('#f-login-user')) === null && (await page.$('#f-login-pass')) === null);
 
+// ── 12. The + on Ours adds a new service for this home ──
+await page.goto(`${BASE}/?preview=1&tab=ours`, { waitUntil: 'networkidle' });
+ok('Ours has a + button', (await page.$('.fab[data-action="open-picker"]')) !== null);
+await page.click('.fab');
+await page.waitForSelector('#picker-search');
+await page.fill('#picker-search', 'shudder');
+await page.waitForTimeout(200);
+const pickNames = await page.$$eval('#picker-list .nm', (els) => els.map((e) => e.textContent));
+ok('the picker searches every service', pickNames.length === 1 && pickNames[0] === 'Shudder', pickNames.join(','));
+await page.click('[data-action="pick-service"][data-svc="shudder"]');
+await page.waitForSelector('#f-owner');
+ok('picking one opens its setup already switched on', await page.isChecked('#f-owned'));
+ok('…and set to this home', (await page.$eval('#f-owner', (el) => el.value)) === 'BJ & Tabitha');
+await page.click('[data-action="save-sub"]');
+await page.waitForTimeout(600);
+const oursNow = await page.textContent('#tab-content');
+ok('the new service shows on Ours right away', oursNow.includes('Shudder'));
+await page.click('.fab');
+await page.waitForSelector('#picker-search');
+await page.click('[data-action="pick-service"][data-svc="shudder"]');
+await page.waitForSelector('.sheet .svc-name');
+const reopened = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('layher-streaming/subscriptions'))).filter((k) => k.startsWith('shudder')).length);
+ok('picking something this home already has opens it instead of a duplicate', reopened === 1, String(reopened));
+
 console.log(errors.length ? '\nJS ERRORS:\n' + errors.join('\n') : '\nNo JS errors.');
 await browser.close();
 if (failures || errors.length) {

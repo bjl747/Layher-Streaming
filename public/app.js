@@ -186,6 +186,7 @@ const icon = (name, size = 24) => {
     logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
     refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
     save: '<line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
+    plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
     shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
     trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
   };
@@ -542,14 +543,17 @@ function renderOursTab() {
     <div class="section-title"><span>What we have</span><span class="count">${owned.length}</span></div>
     ${rows ? `<div class="svc-list">${rows}</div>` : ''}
     ${primeGroups.map(renderPrimeGroup).join('')}
-    ${owned.length ? '' : `<div class="empty"><span class="big">📺</span>Nothing saved for ${esc(home.name)} home yet.<br>Head to <b>All Services</b> and tap what you pay for.</div>`}
+    ${owned.length ? '' : `<div class="empty"><span class="big">📺</span>Nothing saved for ${esc(home.name)} home yet.
+      <button class="btn primary sm add-first" data-action="open-picker">${icon('plus', 16)} Add a service</button></div>`}
     ${noOwner.length ? `
       <div class="section-title"><span>No owner set</span><span class="count">${noOwner.length}</span></div>
       <p class="verified-note left">These don’t belong to a home yet, so they show for everyone. Tap one and set the owner.</p>
       <div class="svc-list">${noOwner.map((e) => renderOwnedRow(e)).join('')}</div>` : ''}
     ${owned.length && undated ? `
       <p class="verified-note">${undated} service${undated === 1 ? ' has no' : 's have no'} billing date yet — add one and it shows up under “Charging soon”.</p>` : ''}
-    <p class="verified-note">Prices last verified ${esc(PRICES_VERIFIED)}. Tap any service to record what we actually pay.</p>`;
+    <p class="verified-note">Prices last verified ${esc(PRICES_VERIFIED)}. Tap any service to record what we actually pay.</p>
+    <div class="fab-spacer"></div>
+    <button class="fab" data-action="open-picker" aria-label="Add a service">${icon('plus', 26)}</button>`;
 }
 
 // Channels billed through Amazon, grouped by whose Prime account they live in.
@@ -981,6 +985,83 @@ function renderFamilyTab() {
             </li>`).join('')}
         </ul>
       </div>` : ''}`;
+}
+
+/* ─────────────────────── Add a service (picker) ─────────────────────── */
+
+function pickerRows(query) {
+  const q = query.trim().toLowerCase();
+  const match = (svc) => !q || svc.name.toLowerCase().includes(q) || (svc.blurb || '').toLowerCase().includes(q);
+  const home = viewerHome();
+  const ours = (svc) => recordsFor(svc.id).some((e) => e.sub.owned && home && householdOf(e.sub.owner)?.id === home.id);
+  let out = '';
+  for (const cat of CATEGORIES) {
+    const list = SERVICES.filter((svc) => svc.category === cat.id && match(svc));
+    if (!list.length) continue;
+    out += `<div class="section-title"><span>${esc(cat.name)}</span></div><div class="svc-list">`;
+    out += list.map((svc) => {
+      const price = priceSummary(svc);
+      return `
+        <button class="svc-row" data-action="pick-service" data-svc="${esc(svc.id)}">
+          ${logoTile(svc)}
+          <span class="svc-main">
+            <span class="svc-name"><span class="nm">${esc(svc.name)}</span>${ours(svc) ? '<span class="badge owned">yours</span>' : ''}</span>
+            <span class="svc-sub">${esc(svc.blurb || '')}</span>
+          </span>
+          <span class="svc-right">
+            <span class="svc-price ${price.cls}">${esc(price.label)}</span>
+            ${svc.primeChannel ? '<div class="svc-tag">📦 Prime add-on</div>' : ''}
+          </span>
+        </button>`;
+    }).join('');
+    out += '</div>';
+  }
+  return out || `<div class="empty"><span class="big">🔍</span>No service matches “${esc(query)}”.</div>`;
+}
+
+function openPicker() {
+  state.sheetId = null;
+  state.draft = null;
+  state.pickerQuery = '';
+  $('#sheet-root').innerHTML = `
+    <div class="sheet-backdrop" data-action="close-sheet"></div>
+    <div class="sheet" role="dialog" aria-label="Add a service">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <span class="svc-main">
+          <span class="svc-name">Add a service</span>
+          <span class="cat">Pick what ${esc(viewerHome() ? `${viewerHome().name} home` : 'you')} signed up for</span>
+        </span>
+        <button class="icon-btn" data-action="close-sheet" aria-label="Close">${icon('x', 18)}</button>
+      </div>
+      <div class="picker-search">
+        <div class="search-box">
+          <span class="search-ic">${icon('search', 18)}</span>
+          <input type="search" id="picker-search" placeholder="Search ${SERVICES.length} services…" autocomplete="off">
+        </div>
+      </div>
+      <div class="sheet-body" id="picker-list">${pickerRows('')}</div>
+    </div>`;
+  const input = $('#picker-search');
+  input.addEventListener('input', () => { $('#picker-list').innerHTML = pickerRows(input.value); });
+  requestAnimationFrame(() => document.body.classList.add('sheet-open'));
+}
+
+// Picking a service: open this home's account if it already has one,
+// otherwise a new account switched on and set to whoever's adding it.
+function pickService(svcId) {
+  const svc = svcById(svcId);
+  if (!svc) return;
+  const home = viewerHome();
+  const mine = recordsFor(svcId).find((e) => e.sub.owned && home && householdOf(e.sub.owner)?.id === home.id);
+  if (mine) {
+    toast(`${home.short} already has ${svc.name} — opening it`);
+    openSheet(mine.rid);
+    return;
+  }
+  const base = state.subs[svcId];
+  const rid = !base ? svcId : newRecordId(svcId);
+  openSheet(rid, { owned: true, owner: viewerPerson() || home?.short || '' });
 }
 
 /* ───────────────────────────── Bottom sheet ───────────────────────────── */
@@ -1659,6 +1740,14 @@ document.addEventListener('click', async (e) => {
 
     case 'add-account':
       openSheet(newRecordId(btn.dataset.svc), { owned: true });
+      break;
+
+    case 'open-picker':
+      openPicker();
+      break;
+
+    case 'pick-service':
+      pickService(btn.dataset.svc);
       break;
 
     case 'close-sheet':

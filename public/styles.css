@@ -703,3 +703,22 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: 0.6; cursor: po
 .amazon-login { margin-top: 0.55rem; padding: 0.55rem 0.7rem; border-radius: var(--radius-sm); background: color-mix(in srgb, #ff9900 9%, var(--surface)); border: 1px solid color-mix(in srgb, #ff9900 35%, transparent); }
 .al-head { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: #ff9900; margin-bottom: 0.2rem; }
 .amazon-login .link-btn { margin-top: 0.3rem; font-size: 0.8rem; }
+
+/* Add a service */
+.fab {
+  position: fixed; z-index: 26;
+  right: max(1rem, calc((100vw - 560px) / 2 + 1rem));
+  bottom: calc(76px + env(safe-area-inset-bottom));
+  width: 56px; height: 56px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--accent-grad); color: #fff; border: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.fab:active { transform: scale(0.95); }
+.add-first { display: inline-flex; align-items: center; gap: 0.35rem; margin-top: 0.9rem; }
+.picker-search { padding: 0 1.1rem 0.6rem; flex: none; }
+.picker-search .search-box { position: relative; }
+.picker-search input { border-radius: 999px; padding-left: 2.5rem; background: var(--surface); }
+.picker-search .search-ic { position: absolute; left: 0.95rem; top: 50%; transform: translateY(-50%); color: var(--text-faint); pointer-events: none; }
+#picker-list .section-title:first-child { margin-top: 0.3rem; }
+.fab-spacer { height: 64px; }
