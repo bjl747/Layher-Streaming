@@ -676,3 +676,23 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: 0.6; cursor: po
 .home-picker-btns .btn { width: auto; }
 .sm-select { width: auto; max-width: 9.5rem; padding: 0.35rem 0.5rem; font-size: 0.8rem; flex: none; }
 .sm-select.home-select { max-width: 65%; }
+
+/* Everyone's logins */
+.logins-card { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.login-acct { padding: 0.6rem 0; border-top: 1px solid var(--border); }
+.logins-card .section-title + .login-acct { border-top: none; padding-top: 0.2rem; }
+.la-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.3rem; }
+.la-head small { display: block; color: var(--text-faint); font-size: 0.72rem; font-weight: 500; }
+.login-line { display: flex; align-items: center; gap: 0.5rem; padding: 0.2rem 0; }
+.ll-label { width: 5.2rem; flex: none; font-size: 0.75rem; color: var(--text-faint); }
+.ll-value { flex: 1; min-width: 0; font-size: 0.9rem; overflow-wrap: anywhere; user-select: all; }
+.ll-value.masked { letter-spacing: 0.1em; color: var(--text-soft); }
+.ll-note { margin: 0.25rem 0 0; font-size: 0.8rem; color: var(--text-soft); }
+.login-line .login-actions { position: static; transform: none; flex: none; }
+
+/* Save tab hero: family total, then what could be saved */
+.save-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.5rem; margin-top: 0.85rem; padding-top: 0.75rem; border-top: 1px solid var(--border); color: var(--good); font-weight: 600; font-size: 0.9rem; }
+.save-line b { font-size: 1.45rem; font-weight: 800; }
+.save-line b small { font-size: 0.85rem; font-weight: 600; }
+.save-line .save-year { flex-basis: 100%; font-size: 0.8rem; font-weight: 500; color: var(--text-soft); }
+.save-line.clear { color: var(--text-soft); }

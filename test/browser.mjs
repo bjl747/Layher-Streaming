@@ -118,6 +118,9 @@ await page.click('[data-action="tab"][data-tab="save"]');
 await page.waitForTimeout(300);
 const saveText = (await page.textContent('#tab-content')).replace(/\s+/g, ' ');
 ok('save total adds up', saveText.includes('$56'), saveText.slice(0, 120));
+const heroText = (await page.textContent('.summary-card')).replace(/\s+/g, ' ');
+ok('Save tab hero leads with the whole family’s total', /^ ?Family streaming total \$[\d,.]+\/mo/.test(heroText), heroText.slice(0, 80));
+ok('…with what could be saved under it', /Could save up to ?\$56\/mo/.test(heroText));
 const owned = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('layher-streaming/subscriptions')) || {}).length);
 const gridRows = await page.$$eval('#tab-content .save-item .grid-name b', (els) => els.map((e) => e.textContent));
 ok('every service the family has gets a row', gridRows.length >= 12 && new Set(gridRows).size === gridRows.length, gridRows.join(', '));
@@ -186,6 +189,30 @@ await page.click('[data-action="tab"][data-tab="family"]');
 await page.waitForTimeout(300);
 const fam = (await page.textContent('#tab-content')).replace(/\s+/g, ' ');
 ok('Family tab shows the other home’s Netflix', /Danny & Nicki’s.*Netflix/.test(fam));
+
+// ── 10. All Services: the family's first; opening one shows everyone's logins ──
+await page.evaluate(() => {
+  const subs = JSON.parse(localStorage.getItem('layher-streaming/subscriptions'));
+  const other = Object.keys(subs).find((k) => k.startsWith('netflix~'));
+  subs.netflix.login = { user: 'bj@example.com', pass: 'bj-secret', pin: '' };
+  subs[other].login = { user: 'danny@example.com', pass: 'dn-secret', pin: '1234' };
+  localStorage.setItem('layher-streaming/subscriptions', JSON.stringify(subs));
+});
+await page.goto(`${BASE}/?preview=1&tab=all`, { waitUntil: 'networkidle' });
+const firstSection = await page.textContent('#all-results .section-title');
+ok('All Services starts with what the family has', firstSection.includes('The family has these'), firstSection);
+const familyNames = await page.$$eval('#all-results .svc-list', (lists) => [...lists[0].querySelectorAll('.nm')].map((e) => e.textContent));
+ok('the family section lists Netflix once', familyNames.filter((n) => n === 'Netflix').length === 1, familyNames.join(','));
+const catalogNetflix = await page.$$eval('#all-results .svc-list', (lists) => lists.slice(1).flatMap((l) => [...l.querySelectorAll('.nm')]).filter((e) => e.textContent === 'Netflix').length);
+ok('the catalog below doesn’t repeat it', catalogNetflix === 0);
+await page.click('#all-results .svc-list [data-action="open"]');
+await page.waitForSelector('.logins-card');
+const loginsText = (await page.textContent('.logins-card')).replace(/\s+/g, ' ');
+ok('opening it shows everyone’s logins', /Everyone’s logins · 2/.test(loginsText) && loginsText.includes('bj@example.com') && loginsText.includes('danny@example.com'), loginsText.slice(0, 160));
+ok('passwords stay hidden until tapped', !loginsText.includes('bj-secret') && !loginsText.includes('dn-secret'));
+await page.click('.logins-card [data-action="reveal-login"]');
+await page.waitForTimeout(200);
+ok('tapping the eye shows that password', (await page.textContent('.logins-card')).includes('bj-secret'));
 
 console.log(errors.length ? '\nJS ERRORS:\n' + errors.join('\n') : '\nNo JS errors.');
 await browser.close();

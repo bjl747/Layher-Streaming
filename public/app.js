@@ -26,6 +26,7 @@ const state = {
   me: null,            // this login's allowlist entry — { person } says who BJ says they are
   homeChoice: null,    // a home this device picked by hand (overrides the guess)
   homePickerOpen: false,
+  revealed: new Set(), // record ids whose password is showing in the logins card
   tab: 'ours',         // ours | save | all | family
   query: '',
   sheetId: null,       // open record id, or null
@@ -74,8 +75,8 @@ const catById = (id) => CATEGORIES.find((c) => c.id === id);
 function fmtMoney(n) {
   if (n == null || isNaN(n)) return '—';
   const rounded = Math.round(n * 100) / 100;
-  const s = rounded % 1 === 0 ? String(rounded) : rounded.toFixed(2);
-  return '$' + s;
+  const whole = rounded % 1 === 0;
+  return '$' + rounded.toLocaleString('en-US', { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2 });
 }
 
 function memberColor(name) {
@@ -771,9 +772,14 @@ function renderSaveTab() {
 
   return `
     <div class="card summary-card">
-      <div class="summary-label">${total > 0 ? 'The family could save up to' : 'Everyone’s services'}</div>
-      <div class="summary-total">${total > 0 ? `${fmtMoney(Math.round(total))}<small>/mo</small>` : 'All clear'}</div>
-      <div class="summary-meta">${total > 0 ? `about ${fmtMoney(Math.round(total * 12))} a year · ` : ''}${rows.length} services across ${homes} homes · ${fmtMoney(Math.round(familyCost))}/mo now${fixable ? ` · ${fixable} to act on` : ''}</div>
+      <div class="summary-label">Family streaming total</div>
+      <div class="summary-total">${fmtMoney(familyCost)}<small>/mo</small></div>
+      <div class="summary-meta">${owned.length} account${owned.length === 1 ? '' : 's'} · ${rows.length} services across ${homes} homes · about ${fmtMoney(Math.round(familyCost * 12))} a year</div>
+      <div class="save-line ${total > 0 ? '' : 'clear'}">
+        ${total > 0
+          ? `<span>Could save up to</span><b>${fmtMoney(Math.round(total))}<small>/mo</small></b><span class="save-year">about ${fmtMoney(Math.round(total * 12))} a year${fixable ? ` · ${fixable} to look at` : ''}</span>`
+          : '<span>Nothing overlaps right now</span>'}
+      </div>
     </div>
 
     ${sections}
@@ -812,9 +818,17 @@ function renderAllResults() {
     || (svc.blurb || '').toLowerCase().includes(q)
     || (catById(svc.category)?.name || '').toLowerCase().includes(q);
 
+  // Everything anyone in the family has, at the top; the catalog below skips them.
+  const hasIt = (svc) => recordsFor(svc.id).some((e) => e.sub.owned);
+  const family = SERVICES.filter((s) => hasIt(s) && match(s));
   let out = '';
+  if (family.length) {
+    out += `<div class="section-title"><span>The family has these</span><span class="count">${family.length}</span></div>`;
+    out += `<p class="verified-note left">Tap one for everyone’s logins.</p>`;
+    out += `<div class="svc-list">${family.map((svc) => renderCatalogRow(svc, { family: true })).join('')}</div>`;
+  }
   for (const cat of CATEGORIES) {
-    const list = SERVICES.filter((s) => s.category === cat.id && match(s));
+    const list = SERVICES.filter((s) => s.category === cat.id && match(s) && !hasIt(s));
     if (!list.length) continue;
     out += `<div class="section-title"><span>${esc(cat.name)}</span><span class="count">${list.length}</span></div>`;
     out += `<div class="svc-list">${list.map(renderCatalogRow).join('')}</div>`;
@@ -822,21 +836,23 @@ function renderAllResults() {
   return out || `<div class="empty"><span class="big">🔍</span>No service matches “${esc(state.query)}”.</div>`;
 }
 
-function renderCatalogRow(svc) {
+function renderCatalogRow(svc, { family = false } = {}) {
   const records = recordsFor(svc.id);
-  const ownedCount = records.filter((e) => e.sub.owned).length;
+  const owned = records.filter((e) => e.sub.owned);
+  const ownedCount = owned.length;
   const first = records.find((e) => e.sub.owned) || records[0];
   const price = priceSummary(svc);
+  const homes = [...new Set(owned.map((e) => householdOf(e.sub.owner)?.short || 'no owner set'))];
   return `
     <button class="svc-row" data-action="open" data-id="${esc(first ? first.rid : svc.id)}">
       ${logoTile(svc)}
       <span class="svc-main">
-        <span class="svc-name"><span class="nm">${esc(svc.name)}</span>${ownedCount ? `<span class="badge owned">ours${ownedCount > 1 ? ` ×${ownedCount}` : ''}</span>` : ''}${svc.free && !SHARING[svc.id] ? '' : shareBadge(sharingFor(svc))}</span>
-        <span class="svc-sub">${esc(svc.blurb || '')}</span>
+        <span class="svc-name"><span class="nm">${esc(svc.name)}</span>${ownedCount && !family ? `<span class="badge owned">ours${ownedCount > 1 ? ` ×${ownedCount}` : ''}</span>` : ''}${svc.free && !SHARING[svc.id] ? '' : shareBadge(sharingFor(svc))}</span>
+        <span class="svc-sub">${esc(family ? homes.join(' · ') : (svc.blurb || ''))}</span>
       </span>
       <span class="svc-right">
-        <span class="svc-price ${price.cls}">${esc(price.label)}</span>
-        ${svc.primeChannel ? '<div class="svc-tag">📦 Prime add-on</div>' : ''}
+        <span class="svc-price ${price.cls}">${family ? `${ownedCount} account${ownedCount === 1 ? '' : 's'}` : esc(price.label)}</span>
+        ${svc.primeChannel && !family ? '<div class="svc-tag">📦 Prime add-on</div>' : ''}
       </span>
     </button>`;
 }
@@ -1064,10 +1080,11 @@ function renderSheet() {
         <button class="icon-btn" data-action="close-sheet" aria-label="Close">${icon('x', 18)}</button>
       </div>
       <div class="sheet-body">
-        <div class="card mt-0">
+        ${renderLoginsCard(svc, state.sheetId)}
+        <div class="card ${siblings.length ? '' : 'mt-0'}">
           <div class="switch-row">
             <span>
-              <div class="sw-label">We subscribe to this</div>
+              <div class="sw-label">${isCopy || siblings.length > 1 ? 'This account is active' : 'We subscribe to this'}</div>
               <div class="sw-sub">${d.owned ? 'Tap a plan below to keep details current' : 'Flip this on to track plan, cost & login'}</div>
             </span>
             <label class="switch">
@@ -1076,11 +1093,6 @@ function renderSheet() {
             </label>
           </div>
         </div>
-        ${siblings.length > 1 || (isCopy && siblings.length) ? `
-          <div class="sibling-note">${siblings.length > 1 ? `The family has ${siblings.length} ${esc(svc.name)} accounts: ` : 'Also: '}${siblings
-            .filter((e) => e.rid !== state.sheetId)
-            .map((e) => `<button class="link-btn" data-action="open" data-id="${esc(e.rid)}">${esc(e.sub.owner ? accountName(e.sub.owner) : 'no owner set')}</button>`)
-            .join(', ')}</div>` : ''}
         ${svc.id === 'prime-video' ? renderPrimeChannelsCard(d) : ''}
         ${d.owned ? renderOwnedForm(svc, d) : renderCatalogInfo(svc)}
         ${svc.free && !SHARING[svc.id] ? '' : renderSharingCard(svc, d)}
@@ -1103,6 +1115,62 @@ function renderSheet() {
   attachSheetHandlers(svc);
   const body = $('#sheet-root .sheet-body');
   if (body && prevScroll) body.scrollTop = prevScroll;
+}
+
+// Everyone's logins for a service, so anyone in the family can sign in.
+// Channels bought through Prime don't have their own login — they point to
+// that home's Prime Video login instead.
+function loginLines(rid, sub) {
+  const L = sub.login || {};
+  const shown = state.revealed.has(rid);
+  const line = (label, field, value, secret = false) => !value ? '' : `
+    <div class="login-line">
+      <span class="ll-label">${label}</span>
+      <span class="ll-value ${secret && !shown ? 'masked' : ''}">${secret && !shown ? '••••••••' : esc(value)}</span>
+      <span class="login-actions">
+        ${secret ? `<button class="icon-btn" data-action="reveal-login" data-rid="${esc(rid)}" aria-label="${shown ? 'Hide' : 'Show'} password">${icon(shown ? 'eyeOff' : 'eye', 15)}</button>` : ''}
+        <button class="icon-btn" data-action="copy-login" data-rid="${esc(rid)}" data-field="${field}" aria-label="Copy ${label.toLowerCase()}">${icon('copy', 15)}</button>
+      </span>
+    </div>`;
+  const lines = [
+    line('Username', 'user', L.user),
+    line('Password', 'pass', L.pass, true),
+    line('PIN', 'pin', L.pin, true),
+  ].join('');
+  const extra = [
+    sub.twofa ? `<p class="ll-note">2-step codes: ${esc(sub.twofa)}</p>` : '',
+    sub.notes ? `<p class="ll-note">${esc(sub.notes)}</p>` : '',
+  ].join('');
+  return (lines || '<p class="ll-note muted-line">No login saved yet — tap Edit to add it.</p>') + extra;
+}
+
+function renderLoginsCard(svc, currentRid) {
+  const accounts = recordsFor(svc.id).filter((e) => e.sub.owned);
+  if (!accounts.length) return '';
+  const primes = ownedEntries().filter((e) => e.svc.id === 'prime-video');
+  const blocks = accounts.map((e) => {
+    const home = householdOf(e.sub.owner);
+    const head = `
+      <div class="la-head">
+        <span><b>${esc(e.sub.owner ? accountName(e.sub.owner) : 'No owner set')}</b>${home ? `<small>${esc(home.short)}</small>` : ''}</span>
+        ${e.rid === currentRid ? '<span class="badge annual">open below</span>'
+          : `<button class="link-btn" data-action="open" data-id="${esc(e.rid)}">Edit</button>`}
+      </div>`;
+    if (e.sub.billedVia === 'prime-channel') {
+      const prime = primes.find((p) => p.sub.owner === e.sub.owner)
+        || primes.find((p) => home && householdOf(p.sub.owner)?.id === home.id);
+      return `<div class="login-acct">${head}
+        <p class="ll-note">On ${esc(e.sub.owner ? `${e.sub.owner}’s` : 'the family')} Prime: open the Prime Video app signed in with that Amazon login.</p>
+        ${prime ? loginLines(prime.rid, prime.sub) : '<p class="ll-note muted-line">That Amazon login isn’t saved yet — add it under Prime Video.</p>'}
+      </div>`;
+    }
+    return `<div class="login-acct">${head}${loginLines(e.rid, e.sub)}</div>`;
+  }).join('');
+  return `
+    <div class="card mt-0 logins-card">
+      <div class="section-title mt-0" style="margin:0 0 0.3rem"><span>${accounts.length > 1 ? `Everyone’s logins · ${accounts.length}` : 'Login'}</span></div>
+      ${blocks}
+    </div>`;
 }
 
 function renderOwnedForm(svc, d) {
@@ -1581,6 +1649,22 @@ document.addEventListener('click', async (e) => {
       captureSheetInputs();
       state.showPass = !state.showPass;
       renderSheet();
+      break;
+    }
+
+    case 'reveal-login': {
+      captureSheetInputs();
+      const rid = btn.dataset.rid;
+      if (state.revealed.has(rid)) state.revealed.delete(rid); else state.revealed.add(rid);
+      renderSheet();
+      break;
+    }
+
+    case 'copy-login': {
+      const sub = state.subs[btn.dataset.rid];
+      const value = sub && sub.login ? sub.login[btn.dataset.field] : '';
+      const label = { user: 'Username', pass: 'Password', pin: 'PIN' }[btn.dataset.field] || 'Text';
+      if (value) copyText(value, label); else toast('Nothing to copy yet');
       break;
     }
 

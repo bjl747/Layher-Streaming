@@ -11,7 +11,13 @@
 
 export const firebaseConfig = {
   apiKey: "AIzaSyC4HuRPp-nbN_Jfyo_X7FFoo_HuCrqwoBE",
-  authDomain: "layher-streaming.firebaseapp.com",
+  // Sign-in finishes on the app's own address. On iPhones (Safari, home-screen
+  // icons) a sign-in that hops to firebaseapp.com loses its state and fails
+  // with "Unable to process request due to missing initial state". Firebase
+  // Hosting serves /__/auth/handler on this site, and
+  // https://layher-tv.web.app/__/auth/handler is an authorized redirect URI
+  // on the Google OAuth client (Google Cloud → APIs & Services → Credentials).
+  authDomain: "layher-tv.web.app",
   projectId: "layher-streaming",
   storageBucket: "layher-streaming.firebasestorage.app",
   messagingSenderId: "166637190160",
