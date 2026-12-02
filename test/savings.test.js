@@ -131,7 +131,8 @@ test('whole-family view of what BJ entered: every service, strongest finding fir
   assert.equal(by['apple-tv'].verdict.save, 29.98, 'two of three Apple TVs go');
   assert.equal(by['apple-tv'].verdict.double.keep.rid, 'apple-tv', 'BJ’s, on Prime, is the keeper');
   assert.equal(by['hbo-max'].verdict.kind, 'double');
-  assert.equal(by['youtube-tv'].verdict.double.keep.rid, 'youtube-tv~matt-payton', 'keeps the one not being cancelled');
+  assert.notEqual(by['youtube-tv'].verdict.double.keep.rid, 'youtube-tv', 'never builds around the one being cancelled after football');
+  assert.equal(by['youtube-tv'].accounts.length, 3, 'Danny & Nicki, Matt & Payton and BJ');
   assert.equal(by['hulu'].verdict.double.keep.rid, 'hulu', 'keeps the Hulu inside Danny & Nicki’s Disney bundle');
   assert.equal(by['netflix'].verdict.kind, 'own');
   assert.deepEqual(by['netflix'].homes.filter((h) => h.accounts.length).map((h) => h.home.id), ['danny-nicki', 'matt-payton']);

@@ -91,3 +91,14 @@ test('isPrimaryAdmin matches only the admin, regardless of case', () => {
 test('the primary admin is the address BJ bootstrapped', () => {
   assert.equal(PRIMARY_ADMIN, 'ben.layher@gmail.com');
 });
+
+test('add-ons count toward the cost, seasonal ones spread over the year', async () => {
+  const { monthlyCost, addOnsMonthly } = await import('../public/lib.js');
+  const { SERVICES } = await import('../public/data.js');
+  const yt = SERVICES.find((s) => s.id === 'youtube-tv');
+  const sub = { owned: true, tierId: 'base', cycle: 'monthly', addOns: [{ name: 'NFL Sunday Ticket', monthly: 30, months: 8 }] };
+  assert.equal(addOnsMonthly(sub), 20, '$30 × 8 months = $240 a year = $20/mo');
+  assert.equal(Math.round(monthlyCost(yt, sub) * 100) / 100, 102.99);
+  assert.equal(monthlyCost(yt, { ...sub, owned: false }), 0);
+  assert.equal(addOnsMonthly({ addOns: [{ name: 'x', monthly: 9.99 }] }), 9.99, 'no months = every month');
+});

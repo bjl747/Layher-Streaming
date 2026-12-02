@@ -94,6 +94,12 @@ export const tierOf = (svc, tierId) =>
 // Monthly-equivalent cost of what the family actually pays for one account.
 export function monthlyCost(svc, sub) {
   if (!sub || !sub.owned) return 0;
+  return planMonthly(svc, sub) + addOnsMonthly(sub);
+}
+
+// The plan alone (no add-ons), per month.
+function planMonthly(svc, sub) {
+  if (!sub) return 0;
   const custom = sub.customPrice;
   if (custom != null && custom !== '' && !isNaN(Number(custom))) {
     const p = Number(custom);
@@ -105,6 +111,18 @@ export function monthlyCost(svc, sub) {
   if (t.monthly != null) return t.monthly;
   if (t.annual != null) return t.annual / 12;
   return 0;
+}
+
+// Paid add-ons on an account, averaged per month over the year. A seasonal
+// one (Sunday Ticket: $30 × 8 months) counts as 30 × 8 / 12.
+export function addOnsMonthly(sub) {
+  const list = sub && Array.isArray(sub.addOns) ? sub.addOns : [];
+  return list.reduce((sum, a) => {
+    const m = Number(a && a.monthly);
+    if (!isFinite(m) || m <= 0) return sum;
+    const months = Number(a.months) > 0 && Number(a.months) <= 12 ? Number(a.months) : 12;
+    return sum + (m * months) / 12;
+  }, 0);
 }
 
 /* ─────────────────────────── Record ids ─────────────────────────── */

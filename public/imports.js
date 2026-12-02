@@ -161,13 +161,25 @@ const IMPORTS = [
     },
     common: { owned: true, cycle: 'annual', customPrice: null, owner: 'BJ', billedVia: 'direct' },
   },
+  {
+    tag: 'bj-youtube-tv-2026-12',
+    until: '2027-01-31',
+    // BJ's own YouTube TV with NFL Sunday Ticket, paid monthly for the
+    // season ($30/mo × 8) — BJ, Dec 1 2026. Base plan assumed.
+    services: {
+      'youtube-tv': { tierId: 'base', billedVia: 'google',
+        addOns: [{ name: 'NFL Sunday Ticket', monthly: 30, months: 8 }],
+        notes: 'Base plan assumed ($82.99) — change it if yours is different. Sunday Ticket: $30/mo for 8 months.' },
+    },
+    common: { owned: true, cycle: 'monthly', customPrice: null, owner: 'BJ', billedVia: 'direct' },
+  },
 ];
 
 const BLANK = {
   owned: false, tierId: null, cycle: 'monthly', customPrice: null,
   owner: '', payer: '', billedVia: 'direct', renewalDate: '',
   rotating: false, cancelBy: '', watchers: [], priceSnapshot: null,
-  login: { user: '', pass: '', pin: '' }, twofa: '', notes: '',
+  login: { user: '', pass: '', pin: '' }, twofa: '', notes: '', addOns: [],
 };
 
 function listPrice(svc, tierId, cycle) {

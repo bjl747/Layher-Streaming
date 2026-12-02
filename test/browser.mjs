@@ -258,6 +258,24 @@ await page.waitForSelector('.sheet .svc-name');
 const reopened = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('layher-streaming/subscriptions'))).filter((k) => k.startsWith('shudder')).length);
 ok('picking something this home already has opens it instead of a duplicate', reopened === 1, String(reopened));
 
+// ── 13. Paid add-ons: Sunday Ticket on BJ's YouTube TV ──
+await page.goto(`${BASE}/?preview=1&tab=ours`, { waitUntil: 'networkidle' });
+const ytRow = await page.$$eval('#tab-content .svc-row', (rows) => rows.map((r) => r.textContent.replace(/\s+/g, ' ')).find((t) => t.includes('YouTube TV')) || '');
+ok('Ours shows the add-on on the account', ytRow.includes('+ NFL Sunday Ticket'), ytRow);
+ok('…and its cost spread over the year ($82.99 + $30 × 8 / 12)', ytRow.includes('$102.99'), ytRow);
+await page.goto(`${BASE}/?preview=1&svc=youtube-tv~bj-tabitha`, { waitUntil: 'networkidle' });
+await page.waitForSelector('[data-addon-name="NFL Sunday Ticket"]');
+ok('the add-on is ticked on the account', await page.isChecked('[data-addon-name="NFL Sunday Ticket"]'));
+const stIdx = await page.$eval('[data-addon-name="NFL Sunday Ticket"]', (el) => el.id.replace('f-addon-', ''));
+ok('…with $30/mo for 8 months', (await page.$eval(`#f-addon-price-${stIdx}`, (el) => el.value)) === '30'
+  && (await page.$eval(`#f-addon-months-${stIdx}`, (el) => el.value)) === '8');
+await page.click('[data-addon-name="4K Plus"]');
+await page.waitForSelector('#f-addon-price-0');
+await page.click('[data-action="save-sub"]');
+await page.waitForTimeout(500);
+const savedYt = await page.evaluate(() => JSON.parse(localStorage.getItem('layher-streaming/subscriptions'))['youtube-tv~bj-tabitha'].addOns.map((a) => a.name).sort());
+ok('ticking another add-on saves it alongside', savedYt.join(',') === '4K Plus,NFL Sunday Ticket', savedYt.join(','));
+
 console.log(errors.length ? '\nJS ERRORS:\n' + errors.join('\n') : '\nNo JS errors.');
 await browser.close();
 if (failures || errors.length) {

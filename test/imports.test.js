@@ -23,7 +23,7 @@ test('imports the Amazon channels onto BJ’s Prime account', async () => {
   assert.equal(store.saved['apple-tv'].customPrice, 14.99);
   assert.equal(store.saved['hbo-max'].tierId, 'premium');
   assert.equal(store.saved['hbo-max'].renewalDate, '2026-12-22');
-  assert.equal(names.length, 24);
+  assert.equal(names.length, 25);
 });
 
 test('adds Danny’s Fandango at Home (old Vudu) library', async () => {
@@ -127,4 +127,13 @@ test('BJ’s Prime goes in as its own account next to Amanda’s', async () => {
   await applyImports(store, {}, '2026-12-01');
   const primes = Object.entries(store.saved).filter(([id]) => id.startsWith('prime-video'));
   assert.deepEqual(primes.map(([, r]) => r.owner).sort(), ['Amanda', 'BJ']);
+});
+
+test('BJ’s YouTube TV with Sunday Ticket goes in for his home', async () => {
+  const store = fakeStore();
+  await applyImports(store, {}, '2026-12-01');
+  const yt = Object.entries(store.saved).find(([id, r]) => id.startsWith('youtube-tv') && r.owner === 'BJ');
+  assert.ok(yt, 'BJ has a YouTube TV account');
+  assert.equal(yt[0], 'youtube-tv~bj-tabitha', 'separate from Danny & Nicki’s');
+  assert.deepEqual(yt[1].addOns, [{ name: 'NFL Sunday Ticket', monthly: 30, months: 8 }]);
 });

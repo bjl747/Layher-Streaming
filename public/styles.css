@@ -722,3 +722,14 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: 0.6; cursor: po
 .picker-search .search-ic { position: absolute; left: 0.95rem; top: 50%; transform: translateY(-50%); color: var(--text-faint); pointer-events: none; }
 #picker-list .section-title:first-child { margin-top: 0.3rem; }
 .fab-spacer { height: 64px; }
+
+/* Paid add-ons on an account */
+.addon-row { padding: 0.45rem 0; border-top: 1px dashed var(--border); }
+.addon-row:first-of-type { border-top: none; }
+.addon-check { display: flex; gap: 0.55rem; align-items: flex-start; font-size: 0.9rem; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--text); }
+.addon-check input { width: 18px; height: 18px; margin-top: 2px; flex: none; }
+.addon-check small { display: block; font-weight: 400; font-size: 0.75rem; color: var(--text-soft); }
+.addon-price { display: flex; align-items: center; gap: 0.4rem; margin: 0.4rem 0 0 1.75rem; font-size: 0.8rem; color: var(--text-soft); }
+.addon-price input { width: 5.2rem; padding: 0.4rem 0.5rem; }
+.addon-price input[id^="f-addon-months"] { width: 3.4rem; }
+.addon-check, .addon-check span, .addon-check small { letter-spacing: normal; text-transform: none; }

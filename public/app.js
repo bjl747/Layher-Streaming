@@ -607,12 +607,13 @@ function renderOwnedRow({ rid, svc, sub }, { channel = false } = {}) {
   ].join('');
   const nextDate = sub.renewalDate ? nextCharge(sub.renewalDate, sub.cycle) : null;
   const who = owner ? ` · ${accountName(owner)}` : '';
+  const extras = (sub.addOns || []).map((a) => a.name).filter(Boolean);
   return `
     <button class="svc-row" data-action="open" data-id="${esc(rid)}">
       ${logoTile(svc)}
       <span class="svc-main">
         <span class="svc-name"><span class="nm">${esc(svc.name)}</span>${badges}</span>
-        <span class="svc-sub">${esc(tier ? tier.name : '')}${esc(who)}</span>
+        <span class="svc-sub">${esc(tier ? tier.name : '')}${extras.length ? esc(` + ${extras.join(', ')}`) : ''}${esc(who)}</span>
       </span>
       <span class="svc-right">
         <span class="svc-price">${cost > 0 ? `${fmtMoney(cost)}<small>/mo</small>` : '<span class="svc-price free">FREE</span>'}</span>
@@ -1136,6 +1137,22 @@ function captureSheetInputs() {
   if (val('#f-renewal') != null) d.renewalDate = val('#f-renewal');
   if (val('#f-cancel-by') != null) d.cancelBy = val('#f-cancel-by');
   if (val('#f-perk') != null) d.perk = val('#f-perk');
+  const addonBoxes = [...root.querySelectorAll('[data-addon-name]')];
+  if (addonBoxes.length) {
+    const svcNow = svcById(serviceIdOf(state.sheetId));
+    d.addOns = addonBoxes.filter((b) => b.checked).map((b) => {
+      const i = b.id.replace('f-addon-', '');
+      const cat = (svcNow.addOns || []).find((a) => a.name === b.dataset.addonName) || {};
+      const prev = (d.addOns || []).find((a) => a.name === b.dataset.addonName) || {};
+      const priceRaw = val(`#f-addon-price-${i}`);
+      const monthsRaw = val(`#f-addon-months-${i}`);
+      return {
+        name: b.dataset.addonName,
+        monthly: priceRaw != null && priceRaw !== '' ? Number(priceRaw) : (prev.monthly ?? cat.monthly ?? null),
+        months: monthsRaw != null && monthsRaw !== '' ? Math.min(12, Math.max(1, Number(monthsRaw))) : (prev.months ?? cat.months ?? 12),
+      };
+    });
+  }
 }
 
 function renderSheet() {
@@ -1285,6 +1302,35 @@ function renderLoginsCard(svc, currentRid) {
     </div>`;
 }
 
+// Paid add-ons on this account (e.g. Sunday Ticket on YouTube TV): tick the
+// ones you pay for, with what you pay and how many months a year it charges.
+function renderAddOnFields(svc, d) {
+  const catalog = (svc.addOns || []).filter((a) => a.name);
+  if (!catalog.length) return '';
+  const mine = Array.isArray(d.addOns) ? d.addOns : [];
+  return `
+    <div class="field">
+      <label>Add-ons we pay for</label>
+      ${catalog.map((a, i) => {
+        const have = mine.find((m) => m.name === a.name);
+        return `
+        <div class="addon-row">
+          <label class="addon-check">
+            <input type="checkbox" id="f-addon-${i}" data-addon-name="${esc(a.name)}" ${have ? 'checked' : ''}>
+            <span>${esc(a.name)}${a.notes ? `<small>${esc(a.notes)}</small>` : ''}</span>
+          </label>
+          ${have ? `
+            <div class="addon-price">
+              <input type="number" inputmode="decimal" step="0.01" min="0" id="f-addon-price-${i}" value="${esc(have.monthly ?? a.monthly ?? '')}" placeholder="${esc(a.monthly ?? '0.00')}" aria-label="${esc(a.name)} per month">
+              <span>/mo ×</span>
+              <input type="number" inputmode="numeric" step="1" min="1" max="12" id="f-addon-months-${i}" value="${esc(have.months ?? a.months ?? 12)}" aria-label="months a year">
+              <span>months a year</span>
+            </div>` : ''}
+        </div>`;
+      }).join('')}
+    </div>`;
+}
+
 function renderOwnedForm(svc, d) {
   const selTier = tierOf(svc, d.tierId);
   const showCycle = selTier && selTier.annual != null && selTier.monthly != null;
@@ -1327,6 +1373,7 @@ function renderOwnedForm(svc, d) {
           value="${d.customPrice != null ? esc(d.customPrice) : ''}">
         <div class="hint">Leave blank to use the listed price${stickerPrice != null ? ` (${fmtMoney(stickerPrice)}${cycleSuffix})` : ''}. Fill it in if we have a grandfathered or bundle rate.</div>
       </div>
+      ${renderAddOnFields(svc, d)}
     </div>
 
     ${svc.perks ? `
@@ -1560,6 +1607,7 @@ async function saveSheet() {
     twofa: d.twofa || '',
     notes: d.notes || '',
     ...(svc.perks ? { perk: d.perk || '' } : {}),
+    addOns: Array.isArray(d.addOns) ? d.addOns.filter((a) => a && a.name) : [],
     // Keep the importTag stamp so a one-time catch-up never overwrites this edit.
     ...(d.importTag ? { importTag: d.importTag } : {}),
   };
@@ -1658,6 +1706,9 @@ function attachTabHandlers() {
 }
 
 function attachSheetHandlers(svc) {
+  document.querySelectorAll('#sheet-root [data-addon-name]').forEach((box) => {
+    box.addEventListener('change', () => { captureSheetInputs(); renderSheet(); });
+  });
   const billed = $('#f-billed');
   if (billed) {
     billed.addEventListener('change', () => {

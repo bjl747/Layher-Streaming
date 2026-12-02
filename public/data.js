@@ -218,7 +218,7 @@ export const SERVICES = [
       { name: '4K Plus', monthly: 9.99, notes: '4K + unlimited home streams' },
       { name: 'Sports Plus', monthly: 10.99, notes: 'NFL RedZone + 13 more sports networks' },
       { name: 'Spanish Plus', monthly: 14.99, notes: '25+ Spanish channels on top of a base plan' },
-      { name: 'NFL Sunday Ticket', monthly: null, notes: '2026 season: $240 new subscribers / $378 returning' },
+      { name: 'NFL Sunday Ticket', monthly: 30, months: 8, notes: '2026–27 season: YouTube lists $30/mo for 8 months ($240) for new customers; about $378 for returning ones. Needs the YouTube TV plan.' },
     ],
     primeChannel: null,
     notes: 'Genre plans launched Feb 2026, and the signup flow also offers mix-and-match combos (Sports/News/Entertainment/Family) at roughly $63–78/mo. New-user promos usually take $10–20 off the first months.',
