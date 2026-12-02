@@ -1,40 +1,83 @@
 rules_version = '2';
 
-// Layher Streaming — family-only access.
+// Layher Streaming — family-only access, approved by BJ.
 //
-// Access model: a Google-signed-in user may use the app only if a document
-// with their (lowercased) email address exists in the `allowlist` collection.
-// Bootstrap: create the first allowlist doc by hand in the Firebase console
-// (collection `allowlist`, document ID = your gmail address in lowercase).
-// After that, anyone already on the list can add or remove family members
-// from inside the app (Family tab).
+// • Sign-in is Google only. Any other kind of Firebase sign-in is refused
+//   here, whatever the Firebase console allows.
+// • Someone who signs in and isn't approved yet can file one access request
+//   (accessRequests/{their email}) and see its status. Nothing else.
+// • Only the primary admin (BJ) can see requests, approve people (write to
+//   the allowlist), change or remove them. The admin can't be removed.
+// • Everyone on the allowlist can use the app: read and edit the family's
+//   subscriptions.
+//
+// The admin address is mirrored in public/lib.js (PRIMARY_ADMIN) — change
+// both together.
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    function primaryAdmin() {
+      return 'ben.layher@gmail.com';
+    }
+
+    // A real Google account with a verified email. Nothing else counts.
     function signedIn() {
       return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
         && request.auth.token.email != null
         && request.auth.token.email_verified == true;
     }
 
+    function userEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    // Identity only — does not need an allowlist entry, so the admin can
+    // create their own on first sign-in.
+    function isPrimaryAdmin() {
+      return signedIn() && userEmail() == primaryAdmin();
+    }
+
     function isFamily() {
       return signedIn()
-        && exists(/databases/$(database)/documents/allowlist/$(request.auth.token.email.lower()));
+        && (isPrimaryAdmin()
+          || exists(/databases/$(database)/documents/allowlist/$(userEmail())));
     }
 
-    // Who is allowed into the app. Doc ID = lowercase email.
+    // Who may use the app. Doc ID = lowercase email. Only BJ manages it.
     match /allowlist/{email} {
-      // Anyone signed in may check their own entry (so the app can tell them
-      // they're not on the list yet); family can read the whole list.
-      allow get: if signedIn()
-        && (email == request.auth.token.email.lower() || isFamily());
-      allow list: if isFamily();
-      allow create, update, delete: if isFamily();
+      // Anyone signed in can check their own entry (so the app knows whether
+      // they're in); only the admin sees the whole list.
+      allow get: if signedIn() && (email == userEmail() || isPrimaryAdmin());
+      allow list: if isPrimaryAdmin();
+      allow create, update: if isPrimaryAdmin();
+      allow delete: if isPrimaryAdmin() && email != primaryAdmin();
     }
 
-    // One document per streaming service: plan, owner, payer, cost, login.
-    match /subscriptions/{serviceId} {
+    // "Let me in" requests. Doc ID = the requester's lowercase email.
+    match /accessRequests/{email} {
+      allow get: if signedIn() && (email == userEmail() || isPrimaryAdmin());
+      allow list: if isPrimaryAdmin();
+
+      // A signed-in person may file one request, for themselves only, and it
+      // starts out pending with a server timestamp.
+      allow create: if signedIn()
+        && email == userEmail()
+        && request.resource.data.keys().hasOnly(['email', 'name', 'photo', 'status', 'requestedAt'])
+        && request.resource.data.email == userEmail()
+        && request.resource.data.status == 'pending'
+        && request.resource.data.requestedAt == request.time
+        && request.resource.data.name is string && request.resource.data.name.size() <= 100
+        && request.resource.data.photo is string && request.resource.data.photo.size() <= 2000;
+
+      // Approving, denying or clearing a request is BJ's alone.
+      allow update, delete: if isPrimaryAdmin();
+    }
+
+    // One document per account ("netflix", or "netflix~matt-payton" for a
+    // second home's): plan, owner, cost, login.
+    match /subscriptions/{recordId} {
       allow read, write: if isFamily();
     }
 

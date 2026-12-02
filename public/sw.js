@@ -1,7 +1,7 @@
 // Layher Streaming service worker.
 // Network-first for everything, falling back to cache when offline, so the
 // family always sees fresh data but the app shell still opens with no signal.
-const CACHE = 'layher-streaming-v2';
+const CACHE = 'layher-streaming-v3';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -28,8 +28,10 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;      // let Firebase/Google requests through untouched
   if (url.pathname.startsWith('/__/')) return;          // Firebase Hosting auth helpers
 
+  // Always ask the server (it answers "unchanged" cheaply), so a phone never
+  // mixes an old copy of one file with a new copy of another after an update.
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.ok) {
           const copy = res.clone();

@@ -6,25 +6,27 @@ The Layher family streaming HQ — a mobile web app that answers, in two taps:
 2. **Whose account is it, who pays, and what does it cost?**
 3. **How do I log in?** (tap the service → login info with copy buttons)
 4. **What's about to charge us?** (the next two weeks of billing dates)
-5. **Who owes whom?** (splits each bill among the people who actually watch it)
 
 Built as a single-page app for **Firebase Hosting** with **Google sign-in** and a
 family-only allowlist. Every U.S. streaming service is pre-loaded with its current
 plans and prices, plus a flag for the ones that can be consolidated onto the
 family **Amazon Prime** account as Prime Video Channels.
 
-**Family:** Jerry, Patty, BJ, Tabitha, Danny, Nicki, Amanda, Matt & Peyton Layher.
+**Family:** Jerry, Patty, BJ, Tabitha, Danny, Nicki, Amanda, Matt & Payton Layher,
+in four homes: Jerry & Patty's (with Amanda), BJ & Tabitha's, Danny & Nicki's,
+and Matt & Payton's. The point is one vault that helps the whole family spend less.
 
 ### What it does
 
 | | |
 |---|---|
-| **Cost dashboard** | Family total per month and per year, broken out by who pays |
+| **Cost dashboard** | Family total per month and per year |
 | **Charging soon** | Every bill landing in the next 14 days, with the running total |
 | **Price watcher** | Flags a service when its published price no longer matches what we last confirmed — one tap to accept the new price |
 | **Rotation planner** | Mark a service "we rotate this one", set a cancel-by date, and it stays on the home tab until you deal with it |
-| **Settle up** | Splits each service among the people who actually watch it, then works out the fewest payments that square everyone |
-| **Prime consolidation** | Flags anything we pay for directly that could ride on the family Amazon account instead |
+| **Save tab** | Every service anyone in the family pays for, one card each, showing which of the 4 homes has it and what to do: consolidate (paid twice, already inside a bigger plan, or cheaper as a bundle), move to Prime, each home needs its own, or already shared. Plus how far Prime's 4 streams stretch |
+| **Sharing badges** | Every service says how it behaves when another house uses the login — shares easily, works with a hassle, or one home only |
+| **More than one account** | A service can be saved once per home ("+ Another home has its own…"), so doubles show up |
 | **Logins** | Username, password (hidden by default), profile PIN, and which phone gets the 2-step code |
 
 ---
@@ -98,15 +100,18 @@ pick. This publishes the app *and* the Firestore security rules. Text
 **https://layher-tv.web.app** to the family — on iPhone, Share → **Add to Home
 Screen** installs it like a real app.
 
-**4. Add yourself to the guest list (once)**
-Open the app and sign in. You'll land on an *"Almost in!"* screen — expand
-**"Setting this up for the first time?"** and it walks you through creating the
-one `allowlist` document, with your own email already filled in as the ID.
+**4. Sign in as the primary admin**
+Open the app and sign in with **ben.layher@gmail.com** (BJ). The guest list
+seeds itself: the rules let that one address create its own `allowlist` entry
+on first sign-in, so there's no document to make by hand.
 
-**5. Add the rest of the family**
-In the app → **Family** tab → *Who can open this app* → add each person's Gmail
-address. They sign in with Google and see everything. You never need the
-Firebase console again.
+**5. Let the family in**
+Everyone signs in with their own Google account (Google is the only sign-in
+the rules accept). Anyone BJ hasn't approved lands on a *"Waiting for BJ"*
+screen, and their request shows up in BJ's **Admin** tab — a tab only BJ sees.
+BJ taps **Approve** and their screen opens into the app by itself. BJ can also
+approve someone ahead of time by Gmail address, and remove anyone. Only BJ can
+do any of this; the database rules enforce it, not just the app.
 
 ---
 
@@ -116,31 +121,44 @@ Firebase console again.
 |---|---|
 | `public/index.html` | App shell |
 | `public/app.js` | All UI logic (vanilla JS, no build step) |
-| `public/data.js` | **The catalog**: every streaming service, tier, and price |
+| `public/data.js` | **The catalog**: every streaming service, tier and price, plus the households, how each service shares between homes, and the overlap and bundle rules |
 | `public/store.js` | Persistence: Firestore when configured, localStorage preview otherwise |
 | `public/firebase-config.js` | Firebase project keys (already filled in) |
-| `public/lib.js` | Pure helpers: billing dates, settle-up math, price drift |
+| `public/lib.js` | Pure helpers: billing dates, costs, record ids, price drift |
+| `public/savings.js` | The Save tab's analysis — doubles, bundles, Prime moves, per-home needs |
 | `public/logos/` | Official service logos (SVG/PNG) |
 | `tools/build-standalone.py` | Bundles everything into one shareable HTML file |
 | `test/lib.test.js` | Unit tests for the money and date math |
+| `test/savings.test.js` | Unit tests for the Save tab's analysis |
 | `test/browser.mjs` | End-to-end checks for the interactive bits |
+| `test/rules.test.mjs` | Security-rule tests run against the local Firestore emulator |
 | `firestore.rules` | Family-only security rules |
 | `firebase.json` | Hosting + Firestore deploy config |
 
 **Data model (Firestore):**
 - `allowlist/{email}` — who may open the app. Doc ID = lowercase Gmail.
-- `subscriptions/{serviceId}` — one doc per service:
+  Only the **primary admin** (`PRIMARY_ADMIN` in `public/lib.js`, mirrored in
+  `firestore.rules` — change both together) can read the list, approve, edit
+  or remove anyone. The admin can't be removed and can add themselves on first
+  sign-in. Everyone else can only check their own entry.
+- `accessRequests/{email}` — "let me in" requests. A signed-in Google user can
+  file one pending request for their own address and see its status; only the
+  admin can see the list, approve (which writes the allowlist) or deny.
+- `subscriptions/{recordId}` — one doc per account. The first account for a
+  service uses the service id (`netflix`); another home's account of the same
+  service adds a suffix (`netflix~lq3x9a`).
 
   | field | what it holds |
   |---|---|
   | `owned` | whether we subscribe |
   | `tierId`, `cycle` | which plan, billed monthly or annually |
   | `customPrice` | what we actually pay, when it isn't the list price |
-  | `owner`, `payer` | whose account it is / whose card it hits |
+  | `owner` | whose account it is — also tells the Save tab which home it's in |
+  | `payer` | legacy field, no longer shown — kept as saved |
   | `billedVia` | direct, Prime channel, Apple, Google, bundle… |
   | `renewalDate` | `YYYY-MM-DD` billing anchor; the app rolls it forward |
   | `rotating`, `cancelBy` | rotation planner |
-  | `watchers` | who actually uses it — drives the settle-up split |
+  | `watchers` | legacy field from the old settle-up feature — no longer shown or used |
   | `priceSnapshot` | list price when we last confirmed it — drives the price watcher |
   | `login {user, pass, pin}`, `twofa`, `notes` | how to get in |
   | `updatedBy`, `updatedAt` | who touched it last |
@@ -151,14 +169,29 @@ Firebase console again.
 npm test           # unit tests — no dependencies, runs anywhere Node does
 ```
 
-The browser suite drives a real Chromium through the watcher chips, renewal
-dates, rotation, the price watcher and settle-up:
+The browser suite drives a real Chromium through saving a service, renewal
+dates, rotation, the price watcher, the Save tab, a second home's account and the
+Family tab:
 
 ```bash
 npm install --no-save playwright-core
 (cd public && python3 -m http.server 8899) &
 npm run test:browser
 ```
+
+## Where the stream limits come from
+
+`STREAMS` in `public/data.js` was researched on Dec 1, 2026: two independent
+passes for the services the family has, and a number only went in as fact when
+both agreed and the service's own help page said it. Numbers only reviews give
+are flagged `unconfirmed` and the app says "Not confirmed by …". Key sources:
+Netflix help.netflix.com/en/node/24926 · Disney+ help.disneyplus.com/article/disneyplus-concurrent-streams ·
+HBO Max help.hbomax.com (simultaneous streams) · Paramount+ help.paramountplus.com (US, May 2026) ·
+Peacock peacocktv.com/help/article/how-many-streams-can-i-view-concurrently · Apple support.apple.com/118239 ·
+YouTube TV support.google.com/youtubetv/answer/7251139 and /10383365 · Crunchyroll crunchyroll.com/premium (plan table) ·
+Prime Video: Amazon's Prime Video Ultra help page and aboutamazon.com announcement (4 / 5 / 2 on the same title; older
+Amazon pages still say 3). Prime Video Channels share the Prime account's pool; Amazon says some channels are stricter
+but doesn't name them.
 
 ## Updating prices later
 

@@ -2,13 +2,14 @@
 // Vanilla JS, no build step. Data catalog lives in data.js, persistence in store.js.
 
 import {
-  SERVICES, CATEGORIES, FAMILY, COUPLES, PRICES_VERIFIED, BUNDLE_NOTES,
+  SERVICES, CATEGORIES, FAMILY, COUPLES, HOUSEHOLDS, PRIME_STREAMS, PRICES_VERIFIED, BUNDLE_NOTES, SHARING,
 } from './data.js';
 import { createStore } from './store.js';
 import {
-  todayISO, nextCharge, daysUntil, relativeDay, fmtDate, settleUp, priceDrift,
-  isPrimaryAdmin, payersOf,
+  todayISO, nextCharge, daysUntil, relativeDay, fmtDate, priceDrift,
+  isPrimaryAdmin, payersOf, tierOf, monthlyCost, serviceIdOf, newRecordId, fixNames,
 } from './lib.js';
+import { findSavings, familyGrid, householdOf, sharingFor, streamRule } from './savings.js';
 import { applyImports } from './imports.js';
 
 /* ─────────────────────────────── State ─────────────────────────────── */
@@ -18,11 +19,13 @@ const state = {
   mode: 'local',       // 'local' (preview) | 'firebase'
   user: null,          // { name, email, photo } | null
   access: 'loading',   // loading | signedout | pending | ok | error
-  subs: {},            // serviceId -> subscription record
-  allowlist: [],       // [{ email, name, addedBy }]
-  tab: 'ours',         // ours | all | family
+  subs: {},            // recordId -> subscription record (recordId = serviceId, or serviceId~xyz for another home's account)
+  allowlist: [],       // [{ email, name, addedBy }] — BJ only
+  requests: [],        // access requests waiting on BJ — BJ only
+  requestStatus: null, // a waiting person's own request: 'pending' | 'denied' | null
+  tab: 'ours',         // ours | save | all | family
   query: '',
-  sheetId: null,       // open service id, or null
+  sheetId: null,       // open record id, or null
   draft: null,         // editable copy of the open subscription
   menuOpen: false,
   demo: false,         // ?demo=1 — sample data layered under anything saved
@@ -58,7 +61,6 @@ const esc = (s) => String(s ?? '')
 
 const svcById = (id) => SERVICES.find((s) => s.id === id);
 const catById = (id) => CATEGORIES.find((c) => c.id === id);
-const tierOf = (svc, tierId) => svc.tiers.find((t) => t.id === tierId) || svc.tiers[0] || null;
 
 function fmtMoney(n) {
   if (n == null || isNaN(n)) return '—';
@@ -74,22 +76,6 @@ function memberColor(name) {
 
 function initialsFor(name) {
   return String(name).split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-}
-
-// Monthly-equivalent cost of what the family actually pays for a service.
-function monthlyCost(svc, sub) {
-  if (!sub || !sub.owned) return 0;
-  const custom = sub.customPrice;
-  if (custom != null && custom !== '' && !isNaN(Number(custom))) {
-    const p = Number(custom);
-    return sub.cycle === 'annual' ? p / 12 : p;
-  }
-  const t = tierOf(svc, sub.tierId);
-  if (!t) return 0;
-  if (sub.cycle === 'annual' && t.annual != null) return t.annual / 12;
-  if (t.monthly != null) return t.monthly;
-  if (t.annual != null) return t.annual / 12;
-  return 0;
 }
 
 // Default sticker price for the currently selected tier + cycle.
@@ -189,6 +175,8 @@ const icon = (name, size = 24) => {
     check: '<polyline points="20 6 9 17 4 12"/>',
     logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
     refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+    save: '<line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
+    shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
     trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
   };
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || ''}</svg>`;
@@ -231,34 +219,25 @@ function render() {
         <h1>Layher Streaming</h1>
         <p class="tagline">Who owns what, what it costs, and how to log in — the whole family lineup in one place.</p>
         <button class="btn google" data-action="signin">${googleG} Sign in with Google</button>
-        <p class="fineprint">Family members only. Use the Google account a family member added for you.</p>
+        <p class="fineprint">Family only. Sign in with your Google account — BJ approves each new person.</p>
       </div>`;
     return;
   }
 
   if (state.access === 'pending') {
     const email = state.user?.email || 'your email';
+    const denied = state.requestStatus === 'denied';
     root.innerHTML = `
       <div class="hero-screen">
         <div class="hero-mark">${brandMarkSvg(48)}</div>
-        <h1>Almost in!</h1>
-        <p class="tagline">You're signed in as <b>${esc(email)}</b>, but this app is family-only.
-          Ask someone who's already in to add your email on the Family tab — then tap below.</p>
-        <button class="btn primary" data-action="recheck">${icon('refresh', 18)} I've been added — check again</button>
+        <h1>${denied ? 'Not approved' : 'Waiting for BJ'}</h1>
+        <p class="tagline">${denied
+          ? `BJ didn’t approve <b>${esc(email)}</b>. If that’s a mistake, ask him — he can still let you in.`
+          : `You’re signed in as <b>${esc(email)}</b>. This app is family-only, so BJ has to approve you first.
+             He’s been sent your request — this screen opens the app on its own once he does.`}</p>
+        <button class="btn primary" data-action="recheck">${icon('refresh', 18)} Check again</button>
         <div class="spacer"></div>
-        <button class="btn ghost" data-action="signout">Sign out</button>
-        ${state.store?.projectId ? `
-          <details class="setup-help">
-            <summary>Setting this up for the first time?</summary>
-            <p>Nobody's on the list yet, so add yourself once in the Firebase console:</p>
-            <ol>
-              <li>Open <a href="https://console.firebase.google.com/project/${esc(state.store.projectId)}/firestore/data" target="_blank" rel="noopener">Firestore → Data</a>.</li>
-              <li>Start a collection called <code>allowlist</code>.</li>
-              <li>Give the document the ID <code>${esc((state.user?.email || 'your email').toLowerCase())}</code> and add a field <code>name</code>.</li>
-              <li>Come back here and tap <b>check again</b>.</li>
-            </ol>
-            <p>After that, everyone else gets added from the app's Family tab.</p>
-          </details>` : ''}
+        <button class="btn ghost" data-action="signout">Use a different Google account</button>
       </div>`;
     return;
   }
@@ -321,17 +300,25 @@ function renderTopbar() {
     </header>`;
 }
 
+// The Admin tab is BJ's alone. The database rules enforce it too; this just
+// keeps the tab out of everyone else's way.
+const viewerIsAdmin = () => (state.mode === 'firebase' && isPrimaryAdmin(state.user && state.user.email))
+  || state.adminPreview;
+
 function renderBottomNav() {
-  const btn = (tab, label, ic) => `
+  const pending = state.requests.filter((r) => r.status !== 'denied').length;
+  const btn = (tab, label, ic, dot = 0) => `
     <button class="nav-btn ${state.tab === tab ? 'active' : ''}" data-action="tab" data-tab="${tab}">
-      ${icon(ic)}<span>${label}</span>
+      <span class="nav-ic">${icon(ic)}${dot ? `<span class="nav-dot">${dot}</span>` : ''}</span><span>${label}</span>
     </button>`;
   return `
     <nav class="bottom-nav">
       <div class="nav-inner">
         ${btn('ours', 'Ours', 'tv')}
+        ${btn('save', 'Save', 'save')}
         ${btn('all', 'All Services', 'grid')}
         ${btn('family', 'Family', 'users')}
+        ${viewerIsAdmin() ? btn('admin', 'Admin', 'shield', pending) : ''}
       </div>
     </nav>`;
 }
@@ -339,15 +326,36 @@ function renderBottomNav() {
 function renderTab() {
   if (state.tab === 'all') return renderAllTab();
   if (state.tab === 'family') return renderFamilyTab();
+  if (state.tab === 'save') return renderSaveTab();
+  if (state.tab === 'admin') return viewerIsAdmin() ? renderAdminTab() : renderOursTab();
   return renderOursTab();
 }
 
 /* ── Ours tab ── */
 
+const SVC_ORDER = new Map(SERVICES.map((s, i) => [s.id, i]));
+
+// Every saved account, in catalog order: [{ rid, svc, sub }].
+function allEntries() {
+  return Object.entries(state.subs)
+    .map(([rid, sub]) => ({ rid, svc: svcById(serviceIdOf(rid)), sub }))
+    .filter((e) => e.svc && e.sub)
+    .sort((a, b) => (SVC_ORDER.get(a.svc.id) - SVC_ORDER.get(b.svc.id)) || a.rid.localeCompare(b.rid));
+}
+
 function ownedEntries() {
-  return SERVICES
-    .map((svc) => ({ svc, sub: state.subs[svc.id] }))
-    .filter((e) => e.sub && e.sub.owned);
+  return allEntries().filter((e) => e.sub.owned);
+}
+
+const recordsFor = (svcId) => allEntries().filter((e) => e.svc.id === svcId);
+
+const accountName = (owner) => (owner ? `${owner}’s account` : '');
+
+const SHARE_LABEL = { open: 'Shares easily', hassle: 'Hassle', home: 'One home' };
+
+function shareBadge(share, { all = false } = {}) {
+  if (!share || (!all && share.level === 'open')) return '';
+  return `<span class="badge share-${share.level}">${SHARE_LABEL[share.level]}</span>`;
 }
 
 // The amount that actually hits the card on a billing date (not the
@@ -398,31 +406,12 @@ function renewalHint(d) {
   return `Next charge ${fmtDate(when)} — ${relativeDay(when)}.`;
 }
 
-function settleItemsFor(owned) {
-  return owned.map((e) => ({
-    service: e.svc.name,
-    payer: e.sub.payer || e.sub.owner || '',
-    cost: monthlyCost(e.svc, e.sub),
-    watchers: (e.sub.watchers || []).filter((w) => FAMILY.includes(w)),
-  }));
-}
-
 function renderOursTab() {
   const owned = ownedEntries();
   const total = owned.reduce((sum, e) => sum + monthlyCost(e.svc, e.sub), 0);
 
-  const byPayer = {};
-  for (const e of owned) {
-    const payer = e.sub.payer || e.sub.owner || 'Unassigned';
-    byPayer[payer] = (byPayer[payer] || 0) + monthlyCost(e.svc, e.sub);
-  }
-  const payerChips = Object.entries(byPayer)
-    .sort((a, b) => b[1] - a[1])
-    .map(([name, amt]) => `
-      <span class="chip"><span class="dot" style="background:${esc(memberColor(name))}"></span>${esc(name)} · ${fmtMoney(amt)}</span>`)
-    .join('');
-
-  const consolidation = owned.filter((e) => e.svc.primeChannel && e.sub.billedVia !== 'prime-channel');
+  const savings = findSavings(owned);
+  const savingsCount = savings.doubles.filter((d) => d.save > 0).length + savings.moves.length;
   const upcoming = upcomingCharges(owned);
   const upcomingTotal = upcoming.reduce((sum, u) => sum + (u.amount || 0), 0);
   const alerts = priceAlerts(owned);
@@ -436,7 +425,7 @@ function renderOursTab() {
   const rows = owned
     .filter((e) => !isChannel(e) && !hub.has(e))
     .sort(byCost)
-    .map((e) => renderOwnedRow(e.svc, e.sub))
+    .map((e) => renderOwnedRow(e))
     .join('');
 
   return `
@@ -444,7 +433,6 @@ function renderOursTab() {
       <div class="summary-label">Family streaming total</div>
       <div class="summary-total">${fmtMoney(total)}<small>/mo</small></div>
       <div class="summary-meta">${owned.length} service${owned.length === 1 ? '' : 's'} · about ${fmtMoney(Math.round(total * 12))} a year</div>
-      ${payerChips ? `<div class="payer-chips">${payerChips}</div>` : ''}
     </div>
 
     ${alerts.length ? `
@@ -470,7 +458,7 @@ function renderOursTab() {
               <span class="ch-when ${u.inDays <= 2 ? 'soon' : ''}">${esc(fmtDate(u.when))}</span>
               <span class="ch-main">
                 <b>${esc(u.svc.name)}</b>
-                <small>${esc(relativeDay(u.when))}${u.sub.payer ? ` · ${esc(u.sub.payer)} pays` : ''}</small>
+                <small>${esc(relativeDay(u.when))}${u.sub.owner ? ` · ${esc(accountName(u.sub.owner))}` : ''}</small>
               </span>
               <span class="ch-amt">${fmtMoney(u.amount)}</span>
             </li>`).join('')}
@@ -493,15 +481,11 @@ function renderOursTab() {
         <p>Binge it, then cancel before it renews.</p>
       </div>` : ''}
 
-    ${consolidation.length ? `
-      <div class="card tip-card">
-        <div class="tip-head"><span>💡</span><span>Amazon consolidation play</span></div>
-        <p>These could run through the Amazon Prime account as Prime Video Channels — one Amazon login for everything, one bill:</p>
-        <ul class="tip-list">
-          ${consolidation.map((e) => `
-            <li><span>${esc(e.svc.name)}</span><span>${fmtMoney(e.svc.primeChannel.monthly)}/mo via Prime</span></li>`).join('')}
-        </ul>
-      </div>` : ''}
+    ${savingsCount ? `
+      <button class="card tip-card save-teaser" data-action="tab" data-tab="save">
+        <div class="tip-head"><span>💡</span><span>${savings.total > 0 ? `Could save up to ${fmtMoney(Math.round(savings.total))}/mo` : 'Ways to simplify'}</span></div>
+        <p>${savingsCount} thing${savingsCount === 1 ? '' : 's'} overlap or could run through Prime. See the Save tab →</p>
+      </button>` : ''}
 
     <div class="section-title"><span>What we have</span><span class="count">${owned.length}</span></div>
     ${rows ? `<div class="svc-list">${rows}</div>` : ''}
@@ -533,26 +517,25 @@ function primeChannelGroups(channels, owned) {
 const primeAccountName = (owner) => (owner ? `${owner}’s Prime Video` : 'Prime Video');
 
 function renderPrimeGroup(g) {
-  const payers = [...new Set(g.items.map((e) => e.sub.payer || e.sub.owner).filter(Boolean))];
   return `
     <div class="prime-group">
       <div class="prime-group-head">
         <span class="pg-ic">📦</span>
         <span class="pg-main">
           <b>Inside ${esc(primeAccountName(g.owner))}</b>
-          <small>${g.items.length} channel${g.items.length === 1 ? '' : 's'} · billed by Amazon${payers.length ? ` · ${esc(payers.join(', '))} pay${payers.length === 1 && !payers[0].includes('&') ? 's' : ''}` : ''}</small>
+          <small>${g.items.length} channel${g.items.length === 1 ? '' : 's'} · billed by Amazon · every home can watch</small>
         </span>
         <span class="pg-total">+${fmtMoney(g.total)}<small>/mo</small></span>
       </div>
       <div class="svc-list">
-        ${g.hub ? renderOwnedRow(g.hub.svc, g.hub.sub) : ''}
-        ${g.items.map((e) => renderOwnedRow(e.svc, e.sub, { channel: true })).join('')}
+        ${g.hub ? renderOwnedRow(g.hub) : ''}
+        ${g.items.map((e) => renderOwnedRow(e, { channel: true })).join('')}
       </div>
       <p class="pg-note">Watch these in the Prime Video app${g.owner ? ` signed in as ${esc(g.owner)}` : ''} — no separate logins.</p>
     </div>`;
 }
 
-function renderOwnedRow(svc, sub, { channel = false } = {}) {
+function renderOwnedRow({ rid, svc, sub }, { channel = false } = {}) {
   const tier = tierOf(svc, sub.tierId);
   const cost = monthlyCost(svc, sub);
   const owner = sub.owner || '';
@@ -560,14 +543,12 @@ function renderOwnedRow(svc, sub, { channel = false } = {}) {
     sub.billedVia === 'prime-channel' && !channel ? '<span class="badge prime">via Prime</span>' : '',
     sub.cycle === 'annual' ? '<span class="badge annual">annual</span>' : '',
     sub.rotating ? '<span class="badge rotate">rotating</span>' : '',
+    shareBadge(sharingFor(svc, sub)),
   ].join('');
   const nextDate = sub.renewalDate ? nextCharge(sub.renewalDate, sub.cycle) : null;
-  const payer = sub.payer || owner;
-  const who = channel
-    ? (payer ? ` · ${payer} pay${payersOf(payer).length > 1 ? '' : 's'}` : '')
-    : (owner ? ` · ${owner}’s account` : '');
+  const who = owner ? ` · ${accountName(owner)}` : '';
   return `
-    <button class="svc-row" data-action="open" data-id="${esc(svc.id)}">
+    <button class="svc-row" data-action="open" data-id="${esc(rid)}">
       ${logoTile(svc)}
       <span class="svc-main">
         <span class="svc-name"><span class="nm">${esc(svc.name)}</span>${badges}</span>
@@ -575,11 +556,159 @@ function renderOwnedRow(svc, sub, { channel = false } = {}) {
       </span>
       <span class="svc-right">
         <span class="svc-price">${cost > 0 ? `${fmtMoney(cost)}<small>/mo</small>` : '<span class="svc-price free">FREE</span>'}</span>
-        ${nextDate
-          ? `<div class="svc-tag">${esc(fmtDate(nextDate))}</div>`
-          : (sub.payer && sub.payer !== owner ? `<div class="svc-tag">${esc(sub.payer)} pays</div>` : '')}
+        ${nextDate ? `<div class="svc-tag">${esc(fmtDate(nextDate))}</div>` : ''}
       </span>
     </button>`;
+}
+
+/* ── Save tab ── */
+
+const who = (it) => (it.sub.owner ? accountName(it.sub.owner) : 'no owner set');
+const names = (list) => (list.length < 3 ? list.join(' and ') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
+
+const GROUPS = [
+  { title: 'Consolidate', kinds: ['double', 'included', 'bundle', 'prime'] },
+  { title: 'Move to Prime', kinds: ['move'] },
+  { title: 'Each home needs its own', kinds: ['own', 'hassle'] },
+  { title: 'Already shared', kinds: ['shared'] },
+];
+
+// What overlaps, in plain words. Identifies only — it never says whose
+// account to keep; that's the family's call.
+function verdictText(row) {
+  const v = row.verdict;
+  const d = v.double;
+  const person = (it) => it.sub.owner || 'someone (no owner set)';
+  if (v.kind === 'double') {
+    const all = [d.keep, ...d.drop];
+    const owners = [...new Set(all.map(person))];
+    const homes = new Set(all.map((it) => (it.home ? it.home.id : it.rid))).size;
+    let t = owners.length > 1
+      ? `${all.length} separate accounts: ${names(owners)}.`
+      : `${all.length} accounts, all ${person(d.keep)}’s.`;
+    t += homes > 1 ? ` One account could cover ${homes === HOUSEHOLDS.length ? 'every home' : homes === 2 ? 'both homes' : `all ${homes} homes`}, if the streams below are enough.` : ' One account could cover it.';
+    if (all.some((it) => it.share.viaPrime)) t += ' At least one is already on Prime, where every home can watch it.';
+    if (d.keep.share.level === 'hassle') t += ` Catch: ${d.keep.share.note}`;
+    return t;
+  }
+  if (v.kind === 'included') return `${d.note} The separate ${d.svc.name} (${person(d.drop[0])}) overlaps it.`;
+  if (v.kind === 'bundle') {
+    const others = d.drop.filter((it) => it.svc.id !== row.svc.id).map((it) => it.svc.name);
+    const label = /bundle|duo|trio/i.test(d.bundle.name) ? d.bundle.name : `${d.bundle.name} bundle`;
+    const offPrime = d.drop.filter((it) => it.share.viaPrime && d.bundle.via !== 'prime')
+      .map((it) => `${it.sub.owner ? `${it.sub.owner}’s ` : ''}${it.svc.name} would come off Prime for this.`).join(' ');
+    return `Together with ${names(others)}, it could be one ${label}: ${fmtMoney(d.separate)}/mo separately vs ${fmtMoney(d.bundle.monthly)}/mo.${d.bundle.note ? ` ${d.bundle.note}` : ''}${offPrime ? ` ${offPrime}` : ''}`;
+  }
+  if (v.kind === 'prime') {
+    return `${[d.keep, ...d.drop].length} Prime memberships. One login covers Prime Video and every channel for all ${HOUSEHOLDS.length} homes; extra memberships only matter for shipping (Amazon Household lets 2 adults share that).`;
+  }
+  if (v.kind === 'move') {
+    const m = v.move;
+    const change = m.delta < 0 ? `${fmtMoney(-m.delta)}/mo less` : m.delta > 0 ? `${fmtMoney(m.delta)}/mo more` : 'same price';
+    return `Could run through the family Prime as a channel: ${fmtMoney(m.cost)}/mo direct vs ${fmtMoney(m.prime)}/mo on Prime (${change}). ${m.unlocks
+      ? 'On Prime there’s no home check, so every home could use it.'
+      : 'One Amazon login and one bill with the rest.'}${m.svc.primeChannel.notes ? ` ${m.svc.primeChannel.notes}` : ''}`;
+  }
+  const a = v.act;
+  if (v.kind === 'shared') {
+    return a.share.viaPrime
+      ? `On ${a.sub.owner ? `${a.sub.owner}’s` : 'the'} Prime — every home can watch it in Prime Video.`
+      : `One account can be used in every home with ${a.sub.owner ? `${a.sub.owner}’s` : 'the'} login.`;
+  }
+  return a.share.note;
+}
+
+// The simultaneous-stream rule for this service, plus how many homes would
+// be sharing those streams.
+function streamsLine(row) {
+  const v = row.verdict;
+  const homesWith = row.homes.filter((h) => h.accounts.length).length + row.unassigned.length;
+  const onPrime = row.accounts.filter((a) => a.share.viaPrime);
+  const direct = row.accounts.filter((a) => !a.share.viaPrime);
+  const asPrime = (sub) => streamRule(row.svc, { ...sub, billedVia: 'prime-channel' });
+  const parts = [];
+  if (direct.length) {
+    const r = streamRule(row.svc, direct[0].sub);
+    if (r) parts.push(`${onPrime.length || v.kind === 'move' ? 'Bought direct: ' : ''}${r.text}`);
+  }
+  if (onPrime.length || v.kind === 'move') {
+    const r = asPrime((onPrime[0] || direct[0]).sub);
+    if (r) parts.push(`${direct.length ? 'Through Prime: ' : ''}${r.text}`);
+  }
+  if (!parts.length) return '';
+  let share = '';
+  if (['double', 'prime'].includes(v.kind) && homesWith > 1) share = `If merged, ${homesWith} homes would share them.`;
+  else if (v.kind === 'move') share = `On Prime, all ${HOUSEHOLDS.length} homes would share them.`;
+  return `<p class="stream-rule"><b>Streams at once:</b> ${esc(parts.join(' '))}${share ? ` ${esc(share)}` : ''}</p>`;
+}
+
+function verdictTag(row) {
+  const v = row.verdict;
+  if (v.save > 0) return `<span class="save-amt">up to ${fmtMoney(v.save)}/mo</span>`;
+  if (v.kind === 'move') return '<span class="badge prime">Prime</span>';
+  if (v.kind === 'own') return shareBadge({ level: 'home' });
+  if (v.kind === 'hassle') return shareBadge({ level: 'hassle' });
+  if (v.kind === 'shared') return shareBadge({ level: 'open' }, { all: true });
+  return '';
+}
+
+function renderGridRow(row) {
+  const chips = row.homes.map((h) => `
+    <span class="home-chip ${h.accounts.length ? 'has' : ''}">${h.accounts.length ? '✓ ' : ''}${esc(h.home.short)}${h.accounts.length > 1 ? ` ×${h.accounts.length}` : ''}</span>`).join('')
+    + row.unassigned.map(() => '<span class="home-chip unknown">? no owner set</span>').join('');
+  return `
+    <button class="card save-item" data-action="open" data-id="${esc(row.verdict.act.rid)}">
+      <div class="save-head">
+        <span class="grid-name">${logoTile(row.svc, 'sm')}<b>${esc(row.svc.name)}</b></span>
+        ${verdictTag(row)}
+      </div>
+      <div class="home-checks">${chips}</div>
+      <p>${esc(verdictText(row))}</p>
+      ${streamsLine(row)}
+    </button>`;
+}
+
+function renderSaveTab() {
+  const owned = ownedEntries();
+  if (!owned.length) {
+    return `<div class="empty"><span class="big">💸</span>Nothing to check yet.<br>Mark what each home has under <b>All Services</b> and this tab lines everyone’s up.</div>`;
+  }
+  const { rows, total } = familyGrid(owned);
+  const familyCost = owned.reduce((sum, e) => sum + monthlyCost(e.svc, e.sub), 0);
+  const fixable = rows.filter((r) => GROUPS[0].kinds.includes(r.verdict.kind) || r.verdict.kind === 'move').length;
+  const channels = owned.filter((e) => e.sub.billedVia === 'prime-channel' && householdOf(e.sub.owner)?.id === 'bj-tabitha').length;
+  const P = PRIME_STREAMS;
+  const homes = HOUSEHOLDS.length;
+  const segs = Array.from({ length: Math.max(P.ultra, homes) }, (_, i) =>
+    `<span class="seg ${i < P.standard ? 'on' : ''}"></span>`).join('');
+
+  const sections = GROUPS.map((g) => {
+    const list = rows.filter((r) => g.kinds.includes(r.verdict.kind));
+    if (!list.length) return '';
+    return `
+      <div class="section-title"><span>${esc(g.title)}</span><span class="count">${list.length}</span></div>
+      ${list.map(renderGridRow).join('')}`;
+  }).join('');
+
+  return `
+    <div class="card summary-card">
+      <div class="summary-label">${total > 0 ? 'The family could save up to' : 'Everyone’s services'}</div>
+      <div class="summary-total">${total > 0 ? `${fmtMoney(Math.round(total))}<small>/mo</small>` : 'All clear'}</div>
+      <div class="summary-meta">${total > 0 ? `about ${fmtMoney(Math.round(total * 12))} a year · ` : ''}${rows.length} services across ${homes} homes · ${fmtMoney(Math.round(familyCost))}/mo now${fixable ? ` · ${fixable} to act on` : ''}</div>
+    </div>
+
+    ${sections}
+
+    <div class="section-title"><span>Prime streams</span></div>
+    <div class="card">
+      <div class="stream-bar">${segs}</div>
+      <p class="stream-note"><b>${P.standard} at once</b> on plain Prime for ${homes} homes — one each.
+        No more than ${P.sameTitle} can watch the same show at the same time. A ${P.standard + 1}th stream gets “too many streams”;
+        Ultra (${fmtMoney(P.ultraPrice)}/mo) makes it ${P.ultra} and drops the ads.</p>
+      ${channels ? `<p class="stream-note muted-line">Every channel on the family Prime shares those same ${P.standard} streams.</p>` : ''}
+    </div>
+
+    <p class="verified-note">Tap any service to open the account to change. Sharing behavior researched ${esc(PRICES_VERIFIED)} from help pages and user reports.</p>`;
 }
 
 /* ── All services tab ── */
@@ -615,14 +744,15 @@ function renderAllResults() {
 }
 
 function renderCatalogRow(svc) {
-  const sub = state.subs[svc.id];
-  const owned = sub && sub.owned;
+  const records = recordsFor(svc.id);
+  const ownedCount = records.filter((e) => e.sub.owned).length;
+  const first = records.find((e) => e.sub.owned) || records[0];
   const price = priceSummary(svc);
   return `
-    <button class="svc-row" data-action="open" data-id="${esc(svc.id)}">
+    <button class="svc-row" data-action="open" data-id="${esc(first ? first.rid : svc.id)}">
       ${logoTile(svc)}
       <span class="svc-main">
-        <span class="svc-name"><span class="nm">${esc(svc.name)}</span>${owned ? '<span class="badge owned">ours</span>' : ''}</span>
+        <span class="svc-name"><span class="nm">${esc(svc.name)}</span>${ownedCount ? `<span class="badge owned">ours${ownedCount > 1 ? ` ×${ownedCount}` : ''}</span>` : ''}${svc.free && !SHARING[svc.id] ? '' : shareBadge(sharingFor(svc))}</span>
         <span class="svc-sub">${esc(svc.blurb || '')}</span>
       </span>
       <span class="svc-right">
@@ -632,104 +762,90 @@ function renderCatalogRow(svc) {
     </button>`;
 }
 
+/* ── Admin tab (BJ only) ── */
+
+function fmtRequested(ts) {
+  const when = fmtWhen(ts);
+  return when ? `asked ${when}` : 'just asked';
+}
+
+function renderAdminTab() {
+  const pending = state.requests.filter((r) => r.status !== 'denied');
+  const denied = state.requests.filter((r) => r.status === 'denied');
+  const people = state.allowlist;
+  const reqRow = (r, isDenied) => `
+    <div class="access-row req-row">
+      ${r.photo ? `<img class="req-photo" src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="member-avatar req-photo" style="background:${esc(memberColor(r.name || r.id))}">${esc(initialsFor(r.name || r.id.split('@')[0]))}</span>`}
+      <span class="em">${esc(r.name || r.id)}<small>${esc(r.id)} · ${esc(fmtRequested(r.requestedAt))}</small></span>
+      <span class="req-actions">
+        <button class="btn primary sm" data-action="approve-request" data-email="${esc(r.id)}" data-name="${esc(r.name || '')}">Approve</button>
+        ${isDenied
+          ? `<button class="btn ghost sm" data-action="clear-request" data-email="${esc(r.id)}">Clear</button>`
+          : `<button class="btn ghost sm" data-action="deny-request" data-email="${esc(r.id)}">Deny</button>`}
+      </span>
+    </div>`;
+
+  return `
+    <div class="section-title mt-0" style="margin-top:0.9rem"><span>Waiting for you</span><span class="count">${pending.length}</span></div>
+    <div class="card">
+      ${pending.length ? pending.map((r) => reqRow(r, false)).join('')
+        : '<p class="muted" style="margin:0;font-size:0.87rem">Nobody’s waiting. When someone signs in with a Google account you haven’t approved, they show up here.</p>'}
+    </div>
+
+    ${denied.length ? `
+      <div class="section-title"><span>Turned down</span><span class="count">${denied.length}</span></div>
+      <div class="card">${denied.map((r) => reqRow(r, true)).join('')}</div>` : ''}
+
+    <div class="section-title"><span>Who can open the app</span><span class="count">${people.length}</span></div>
+    <div class="card">
+      ${people.map((a) => {
+        const admin = isPrimaryAdmin(a.email);
+        return `
+        <div class="access-row">
+          <span class="em">${esc(a.name || a.email)}${a.name ? `<small>${esc(a.email)}</small>` : ''}</span>
+          ${admin ? '<span class="badge admin">You</span>'
+            : `<button class="icon-btn danger" data-action="remove-email" data-email="${esc(a.email)}" aria-label="Remove ${esc(a.email)}">${icon('x', 16)}</button>`}
+        </div>`;
+      }).join('')}
+    </div>
+
+    <div class="section-title"><span>Approve someone ahead of time</span></div>
+    <div class="card">
+      <form class="add-email-form" id="add-email-form">
+        <input type="email" id="new-email" placeholder="their Gmail address" required>
+        <input type="text" id="new-email-name" placeholder="Name">
+        <button class="btn primary sm" type="submit">Approve</button>
+      </form>
+      <p class="field-hint muted" style="font-size:0.75rem;margin:0.6rem 0 0">They sign in with that Google account and go straight in.
+        Everyone approved sees everything, including logins. Only you can see this tab, approve or remove people — the database itself enforces that.</p>
+    </div>`;
+}
+
 /* ── Family tab ── */
 
 function renderFamilyTab() {
   const owned = ownedEntries();
 
-  const memberCards = FAMILY.map((name) => {
-    const payersFor = (e) => payersOf(e.sub.payer || e.sub.owner);
-    const pays = owned.filter((e) => payersFor(e).includes(name));
-    const owns = owned.filter((e) => payersOf(e.sub.owner).includes(name));
-    const total = pays.reduce((s, e) => s + monthlyCost(e.svc, e.sub) / payersFor(e).length, 0);
-    const chips = pays.map((e) => {
-      const split = payersFor(e).length > 1;
-      return `<span class="chip subtle">${esc(e.svc.name)}${split ? ' <small class="muted">½</small>' : ''}</span>`;
-    }).join('');
+  const homeCards = HOUSEHOLDS.map((h) => {
+    const accounts = owned.filter((e) => householdOf(e.sub.owner)?.id === h.id);
+    const chips = accounts.map((e) => `<span class="chip subtle">${esc(e.svc.name)}</span>`).join('');
     return `
       <div class="card member-card-wrap">
         <div class="member-card">
-          <span class="member-avatar" style="background:${esc(memberColor(name))}">${esc(initialsFor(name))}</span>
+          <span class="home-avatars">${h.members.map((name) => `
+            <span class="member-avatar" style="background:${esc(memberColor(name))}" title="${esc(name)}">${esc(initialsFor(name))}</span>`).join('')}</span>
           <span class="member-main">
-            <div class="member-name">${esc(name)} Layher</div>
-            <div class="member-meta">${owns.length ? `owns ${owns.length} account${owns.length === 1 ? '' : 's'}` : 'no accounts yet'}${pays.length ? ` · pays for ${pays.length}` : ''}</div>
+            <div class="member-name">${esc(h.name)}</div>
+            <div class="member-meta">${esc(names(h.members))} · ${accounts.length ? `${accounts.length} account${accounts.length === 1 ? '' : 's'} on their logins` : 'no accounts of their own'}</div>
           </span>
-          <span class="member-total">${total > 0 ? `${fmtMoney(total)}<small class="muted" style="font-size:0.7rem">/mo</small>` : ''}</span>
         </div>
         ${chips ? `<div class="member-services">${chips}</div>` : ''}
       </div>`;
   }).join('');
 
-  const { balances, transfers, unsplit } = settleUp(settleItemsFor(owned));
-  const settleSection = `
-    <div class="section-title"><span>Settle up</span><span class="count">per month</span></div>
-    <div class="card">
-      ${transfers.length ? `
-        <ul class="settle-list">
-          ${transfers.map((t) => `
-            <li class="settle-row">
-              <span class="member-avatar sm" style="background:${esc(memberColor(t.from))}">${esc(initialsFor(t.from))}</span>
-              <span class="settle-mid"><b>${esc(t.from)}</b> pays <b>${esc(t.to)}</b></span>
-              <span class="settle-amt">${fmtMoney(t.amount)}</span>
-            </li>`).join('')}
-        </ul>` : ''}
-      ${!transfers.length && balances.length
-        ? '<p class="muted mt-0" style="font-size:0.88rem">Everyone’s square this month. 🎉</p>' : ''}
-      ${!balances.length
-        ? '<p class="muted mt-0" style="font-size:0.88rem">Open a service, tap who actually watches it, and this works out who owes whom.</p>' : ''}
-      ${balances.length ? `
-        <div class="settle-balances">
-          ${balances.map((b) => `
-            <div class="bal-row">
-              <span class="bal-name">${esc(b.name)}</span>
-              <span class="bal-detail">pays ${fmtMoney(b.paid)} · uses ${fmtMoney(b.share)}</span>
-              <span class="bal-net ${b.net >= 0 ? 'pos' : 'neg'}">${b.net >= 0 ? '+' : '−'}${fmtMoney(Math.abs(b.net))}</span>
-            </div>`).join('')}
-        </div>` : ''}
-      ${unsplit.length ? `
-        <p class="hint" style="margin-top:0.7rem">Not split — nobody marked as watching: ${unsplit.map((u) => esc(u.service)).join(', ')}.</p>` : ''}
-    </div>`;
-
-  const viewerIsAdmin = isPrimaryAdmin(state.user && state.user.email);
-
-  const accessSection = state.mode === 'firebase' ? `
-    <div class="section-title"><span>Who can open this app</span><span class="count">${state.allowlist.length}</span></div>
-    <div class="card">
-      ${state.allowlist.length
-        ? state.allowlist.map((a) => {
-          const admin = isPrimaryAdmin(a.email);
-          return `
-          <div class="access-row">
-            <span class="em">${esc(a.email)}${a.name ? `<small>${esc(a.name)}</small>` : ''}</span>
-            ${admin ? '<span class="badge admin">Admin</span>' : ''}
-            ${viewerIsAdmin && !admin
-              ? `<button class="icon-btn danger" data-action="remove-email" data-email="${esc(a.email)}" aria-label="Remove ${esc(a.email)}">${icon('x', 16)}</button>`
-              : ''}
-          </div>`;
-        }).join('')
-        : '<p class="muted" style="margin:0;font-size:0.87rem">No emails yet — add the family below.</p>'}
-      <form class="add-email-form" id="add-email-form">
-        <input type="email" id="new-email" placeholder="family@gmail.com" required>
-        <input type="text" id="new-email-name" placeholder="Name (optional)">
-        <button class="btn primary sm" type="submit">Add</button>
-      </form>
-      <p class="field-hint muted" style="font-size:0.75rem;margin:0.6rem 0 0">Anyone listed here can sign in with that Google account and see everything — including logins.
-        ${viewerIsAdmin
-          ? 'You\u2019re the primary admin, so you\u2019re the only one who can remove people.'
-          : 'Anyone can add a member; only the primary admin can remove one.'}</p>
-    </div>` : `
-    <div class="section-title"><span>Who can open this app</span></div>
-    <div class="card">
-      <p class="muted" style="margin:0;font-size:0.88rem">
-        Once Firebase is connected (see the README), each family member signs in with their own
-        Google account and you manage the guest list right here.</p>
-    </div>`;
-
   return `
-    <div class="section-title mt-0" style="margin-top:0.9rem"><span>The Layher crew</span><span class="count">${FAMILY.length}</span></div>
-    ${memberCards}
-    ${settleSection}
-    ${accessSection}
+    <div class="section-title mt-0" style="margin-top:0.9rem"><span>The Layher homes</span><span class="count">${HOUSEHOLDS.length}</span></div>
+    ${homeCards}
     ${BUNDLE_NOTES && BUNDLE_NOTES.length ? `
       <div class="section-title"><span>Bundle cheat sheet</span></div>
       <div class="card">
@@ -765,8 +881,10 @@ function defaultDraft(svc) {
   };
 }
 
-function openSheet(id) {
-  const svc = svcById(id);
+// id is a record id ("netflix", "netflix~lq3x9a"). A record id that isn't
+// saved yet opens a blank sheet for that service.
+function openSheet(id, { owned = false } = {}) {
+  const svc = svcById(serviceIdOf(id));
   if (!svc) return;
   state.sheetId = id;
   const existing = state.subs[id];
@@ -777,7 +895,7 @@ function openSheet(id) {
         login: { user: '', pass: '', pin: '', ...(existing.login || {}) },
         watchers: Array.isArray(existing.watchers) ? [...existing.watchers] : [],
       }
-    : defaultDraft(svc);
+    : { ...defaultDraft(svc), owned };
   state.showPass = false;
   renderSheet();
   requestAnimationFrame(() => document.body.classList.add('sheet-open'));
@@ -804,7 +922,6 @@ function captureSheetInputs() {
     d.customPrice = raw === '' || raw == null ? null : Number(raw);
   }
   if (val('#f-owner') != null) d.owner = val('#f-owner');
-  if (val('#f-payer') != null) d.payer = val('#f-payer');
   if (val('#f-billed') != null) d.billedVia = val('#f-billed');
   if (val('#f-login-user') != null) d.login.user = val('#f-login-user');
   if (val('#f-login-pass') != null) d.login.pass = val('#f-login-pass');
@@ -816,11 +933,13 @@ function captureSheetInputs() {
 }
 
 function renderSheet() {
-  const svc = svcById(state.sheetId);
+  const svc = svcById(serviceIdOf(state.sheetId));
   const d = state.draft;
   if (!svc || !d) return;
   const cat = catById(svc.category);
-  const existing = state.subs[svc.id];
+  const existing = state.subs[state.sheetId];
+  const siblings = recordsFor(svc.id).filter((e) => e.sub.owned);
+  const isCopy = state.sheetId !== svc.id;
   const prevScroll = $('#sheet-root .sheet-body')?.scrollTop || 0;
 
   $('#sheet-root').innerHTML = `
@@ -831,7 +950,7 @@ function renderSheet() {
         ${logoTile(svc, 'lg')}
         <span class="svc-main">
           <span class="svc-name">${esc(svc.name)}</span>
-          <span class="cat">${esc(cat?.name || '')}${svc.free ? ' · has a free tier' : ''}</span>
+          <span class="cat">${esc(cat?.name || '')}${svc.free ? ' · has a free tier' : ''}${d.owner ? ` · ${esc(accountName(d.owner))}` : ''}</span>
         </span>
         <button class="icon-btn" data-action="close-sheet" aria-label="Close">${icon('x', 18)}</button>
       </div>
@@ -848,15 +967,23 @@ function renderSheet() {
             </label>
           </div>
         </div>
+        ${siblings.length > 1 || (isCopy && siblings.length) ? `
+          <div class="sibling-note">${siblings.length > 1 ? `The family has ${siblings.length} ${esc(svc.name)} accounts: ` : 'Also: '}${siblings
+            .filter((e) => e.rid !== state.sheetId)
+            .map((e) => `<button class="link-btn" data-action="open" data-id="${esc(e.rid)}">${esc(e.sub.owner ? accountName(e.sub.owner) : 'no owner set')}</button>`)
+            .join(', ')}</div>` : ''}
         ${svc.id === 'prime-video' ? renderPrimeChannelsCard(d) : ''}
         ${d.owned ? renderOwnedForm(svc, d) : renderCatalogInfo(svc)}
-        ${renderPrimeCallout(svc, state.subs[svc.id])}
+        ${svc.free && !SHARING[svc.id] ? '' : renderSharingCard(svc, d)}
+        ${renderPrimeCallout(svc, existing)}
         ${svc.notes ? `<p class="addon-note">${esc(svc.notes)}</p>` : ''}
         ${existing?.updatedAt && fmtWhen(existing.updatedAt) ? `
           <p class="meta-note">Last updated ${esc(fmtWhen(existing.updatedAt))}${existing.updatedBy ? ` by ${esc(existing.updatedBy)}` : ''}</p>` : ''}
         <p class="meta-note">Prices verified ${esc(PRICES_VERIFIED)}</p>
+        ${existing && existing.owned && (!svc.free || SHARING[svc.id]) ? `
+          <button class="btn ghost add-another" data-action="add-account" data-svc="${esc(svc.id)}">+ Another home has its own ${esc(svc.name)}</button>` : ''}
       </div>
-      ${d.owned || existing ? `
+      ${d.owned || existing || isCopy ? `
         <div class="sheet-foot">
           ${existing && !d.owned ? `
             <button class="btn danger-ghost" style="width:auto" data-action="delete-sub" aria-label="Delete saved info">${icon('trash', 16)}</button>` : ''}
@@ -915,32 +1042,16 @@ function renderOwnedForm(svc, d) {
 
     <div class="card">
       <div class="section-title mt-0" style="margin:0 0 0.2rem">Whose is it</div>
-      <div class="field-row">
-        <div class="field">
-          <label>Account owner</label>
-          <select id="f-owner">${memberOpts(d.owner)}</select>
-        </div>
-        <div class="field">
-          <label>Who pays</label>
-          <select id="f-payer">${memberOpts(d.payer)}</select>
-        </div>
+      <div class="field">
+        <label>Account owner</label>
+        <select id="f-owner">${memberOpts(d.owner)}</select>
+        <div class="hint">Whose login it is. The Save tab uses this to tell which home it’s in.</div>
       </div>
       <div class="field">
         <label>Billed through</label>
         <select id="f-billed">
           ${BILLING_ROUTES.map(([v, l]) => `<option value="${v}" ${v === d.billedVia ? 'selected' : ''}>${esc(l)}</option>`).join('')}
         </select>
-      </div>
-      <div class="field">
-        <label>Who actually watches it</label>
-        <div class="watcher-chips">
-          ${FAMILY.map((n) => `
-            <button type="button" class="wchip ${d.watchers.includes(n) ? 'on' : ''}"
-              data-action="toggle-watcher" data-name="${esc(n)}">${esc(n)}</button>`).join('')}
-        </div>
-        <div class="hint">${d.watchers.length
-          ? `Split ${d.watchers.length} ways — see who owes what on the Family tab.`
-          : 'Tap everyone who uses it and the Family tab will split the bill.'}</div>
       </div>
     </div>
 
@@ -1049,11 +1160,24 @@ function renderPrimeChannelsCard(d) {
       <ul class="price-table">
         ${channels.map((e) => `
           <li>
-            <span class="t-name">${esc(e.svc.name)}<span class="t-notes">${esc(e.sub.payer || e.sub.owner || '')}${e.sub.renewalDate ? ` · renews ${esc(fmtDate(nextCharge(e.sub.renewalDate, e.sub.cycle)))}` : ''}</span></span>
+            <span class="t-name">${esc(e.svc.name)}<span class="t-notes">${esc(e.sub.owner || '')}${e.sub.renewalDate ? ` · renews ${esc(fmtDate(nextCharge(e.sub.renewalDate, e.sub.cycle)))}` : ''}</span></span>
             <span class="t-price">${fmtMoney(monthlyCost(e.svc, e.sub))}<small>/mo</small></span>
           </li>`).join('')}
       </ul>
       <p class="hint" style="margin:0.5rem 0 0">Channels add ${fmtMoney(total)}/mo on top of Prime itself.</p>
+    </div>`;
+}
+
+function renderSharingCard(svc, d) {
+  const share = sharingFor(svc, d);
+  const direct = sharingFor(svc);
+  const primeFix = !share.viaPrime && svc.primeChannel && direct.level !== 'open';
+  return `
+    <div class="card share-card">
+      <div class="save-head"><b>Sharing between homes</b>${shareBadge(share, { all: true })}</div>
+      <p>${esc(share.note)}</p>
+      ${share.viaPrime && direct.level !== 'open' ? `<p class="muted-line">Bought direct instead: ${esc(direct.note)}</p>` : ''}
+      ${primeFix ? `<p class="muted-line">Through Prime Video Channels (${fmtMoney(svc.primeChannel.monthly)}/mo) there’s no home check.</p>` : ''}
     </div>`;
 }
 
@@ -1080,7 +1204,7 @@ function renderPrimeCallout(svc, sub) {
 /* ───────────────────────── Save / delete actions ───────────────────────── */
 
 async function saveSheet() {
-  const svc = svcById(state.sheetId);
+  const svc = svcById(serviceIdOf(state.sheetId));
   if (!svc || !state.draft) return;
   captureSheetInputs();
   const d = state.draft;
@@ -1089,7 +1213,18 @@ async function saveSheet() {
     toast('That price doesn’t look right');
     return;
   }
-  if (d.owned && !d.payer && d.owner) d.payer = d.owner;
+  // Another home's copy that's switched off has nothing to keep — remove it.
+  if (!d.owned && state.sheetId !== svc.id) {
+    try {
+      if (state.subs[state.sheetId]) await state.store.deleteSubscription(state.sheetId);
+      toast(`${svc.name} account removed`);
+      closeSheet();
+    } catch (err) {
+      console.error(err);
+      toast('Save failed — check your connection');
+    }
+    return;
+  }
 
   const record = {
     owned: !!d.owned,
@@ -1097,7 +1232,7 @@ async function saveSheet() {
     cycle: d.cycle === 'annual' ? 'annual' : 'monthly',
     customPrice: d.customPrice == null || d.customPrice === '' ? null : Number(d.customPrice),
     owner: d.owner || '',
-    payer: d.payer || '',
+    payer: d.payer || '',   // legacy field, no longer shown — kept as saved
     billedVia: d.billedVia || 'direct',
     renewalDate: d.renewalDate || '',
     rotating: !!d.rotating,
@@ -1118,7 +1253,7 @@ async function saveSheet() {
   };
 
   try {
-    await state.store.saveSubscription(svc.id, record);
+    await state.store.saveSubscription(state.sheetId, record);
     toast(record.owned ? `${svc.name} saved` : `${svc.name} marked as not ours`);
     closeSheet();
   } catch (err) {
@@ -1128,11 +1263,11 @@ async function saveSheet() {
 }
 
 async function deleteSheetRecord() {
-  const svc = svcById(state.sheetId);
+  const svc = svcById(serviceIdOf(state.sheetId));
   if (!svc) return;
   if (!confirm(`Delete everything saved for ${svc.name} (including login info)?`)) return;
   try {
-    await state.store.deleteSubscription(svc.id);
+    await state.store.deleteSubscription(state.sheetId);
     toast(`${svc.name} info deleted`);
     closeSheet();
   } catch (err) {
@@ -1161,7 +1296,7 @@ function attachTabHandlers() {
       if (!email) return;
       try {
         await state.store.addFamilyEmail(email, name);
-        toast(`${email} can now sign in`);
+        toast(`${email} is approved`);
         form.reset();
       } catch (err) {
         console.error(err);
@@ -1237,6 +1372,10 @@ document.addEventListener('click', async (e) => {
       openSheet(btn.dataset.id);
       break;
 
+    case 'add-account':
+      openSheet(newRecordId(btn.dataset.svc), { owned: true });
+      break;
+
     case 'close-sheet':
       closeSheet();
       break;
@@ -1244,7 +1383,7 @@ document.addEventListener('click', async (e) => {
     case 'pick-tier': {
       captureSheetInputs();
       state.draft.tierId = btn.dataset.tier;
-      const svc = svcById(state.sheetId);
+      const svc = svcById(serviceIdOf(state.sheetId));
       const t = tierOf(svc, state.draft.tierId);
       if (state.draft.cycle === 'annual' && (!t || t.annual == null)) state.draft.cycle = 'monthly';
       renderSheet();
@@ -1257,23 +1396,13 @@ document.addEventListener('click', async (e) => {
       renderSheet();
       break;
 
-    case 'toggle-watcher': {
-      captureSheetInputs();
-      const name = btn.dataset.name;
-      const list = state.draft.watchers || [];
-      state.draft.watchers = list.includes(name)
-        ? list.filter((n) => n !== name)
-        : [...list, name];
-      renderSheet();
-      break;
-    }
 
     case 'ack-prices': {
       const drifted = priceAlerts(ownedEntries());
       btn.disabled = true;
       try {
         for (const a of drifted) {
-          await state.store.saveSubscription(a.svc.id, {
+          await state.store.saveSubscription(a.rid, {
             ...a.sub,
             priceSnapshot: defaultPrice(a.svc, a.sub),
           });
@@ -1309,6 +1438,26 @@ document.addEventListener('click', async (e) => {
       deleteSheetRecord();
       break;
 
+    case 'approve-request': {
+      btn.disabled = true;
+      try { await state.store.approveRequest(btn.dataset.email, btn.dataset.name); toast(`${btn.dataset.name || btn.dataset.email} can get in now`); }
+      catch (err) { console.error(err); toast(err.message || 'Could not approve'); btn.disabled = false; }
+      break;
+    }
+
+    case 'deny-request': {
+      if (!confirm(`Turn down ${btn.dataset.email}? They won't get in unless you approve them later.`)) break;
+      try { await state.store.denyRequest(btn.dataset.email); toast('Turned down'); }
+      catch (err) { console.error(err); toast(err.message || 'Could not turn that down'); }
+      break;
+    }
+
+    case 'clear-request': {
+      try { await state.store.clearRequest(btn.dataset.email); }
+      catch (err) { console.error(err); toast(err.message || 'Could not clear that'); }
+      break;
+    }
+
     case 'remove-email': {
       const email = btn.dataset.email;
       if (confirm(`Remove ${email}? They won't be able to open the app.`)) {
@@ -1331,74 +1480,54 @@ const demoDay = (offset) => {
   return todayISO(d);
 };
 
+const demo = (fields) => ({
+  owned: true, cycle: 'monthly', customPrice: null, billedVia: 'direct',
+  renewalDate: '', rotating: false, cancelBy: '', priceSnapshot: null,
+  login: { user: '', pass: '', pin: '' }, twofa: '', notes: '',
+  ...fields,
+});
+
 const DEMO_SUBS = {
-  'netflix': {
-    owned: true, tierId: 'standard', cycle: 'monthly', customPrice: null,
-    owner: 'BJ', payer: 'BJ', billedVia: 'direct',
-    renewalDate: demoDay(3), rotating: false, cancelBy: '',
-    watchers: ['BJ', 'Patty', 'Jerry', 'Peyton'],
+  'netflix': demo({
+    tierId: 'standard', owner: 'BJ', renewalDate: demoDay(3),
     priceSnapshot: 17.99, // deliberately stale so the price watcher has something to say
-    login: { user: 'layherfam@gmail.com', pass: 'example123', pin: '' }, twofa: '', notes: '',
-  },
-  'prime-video': {
-    owned: true, tierId: 'prime-annual', cycle: 'annual', customPrice: null,
-    owner: 'BJ', payer: 'BJ', billedVia: 'direct',
-    renewalDate: demoDay(52), rotating: false, cancelBy: '',
-    watchers: ['Jerry', 'Patty', 'BJ', 'Tabitha', 'Danny', 'Nicki', 'Amanda', 'Matt', 'Peyton'],
-    priceSnapshot: 139,
-    login: { user: 'jerry@example.com', pass: 'example123', pin: '' },
-    twofa: 'Codes text to Jerry’s phone', notes: 'The consolidation hub',
-  },
-  'hbo-max': {
-    owned: true, tierId: 'standard', cycle: 'monthly', customPrice: 18.49,
-    owner: 'BJ', payer: 'BJ & Tabitha', billedVia: 'prime-channel',
-    renewalDate: demoDay(6), rotating: false, cancelBy: '',
-    watchers: ['Danny', 'Nicki', 'Jerry'],
-    priceSnapshot: 18.49,
-    login: { user: 'jerry@example.com', pass: '(same as Prime)', pin: '' },
-    twofa: '', notes: 'Watch through the Prime Video app',
-  },
-  'disney-plus': {
-    owned: true, tierId: 'basic', cycle: 'monthly', customPrice: null,
-    owner: 'Tabitha', payer: 'Tabitha', billedVia: 'direct',
-    renewalDate: demoDay(11), rotating: false, cancelBy: '',
-    watchers: ['Tabitha', 'Matt', 'Peyton'],
-    priceSnapshot: 11.99,
-    login: { user: 'tabby@example.com', pass: 'example123', pin: '' }, twofa: '', notes: '',
-  },
-  'youtube-tv': {
-    owned: true, tierId: 'base', cycle: 'monthly', customPrice: null,
-    owner: 'Matt', payer: 'Matt', billedVia: 'google',
-    renewalDate: demoDay(1), rotating: false, cancelBy: '',
-    watchers: ['Matt', 'Amanda', 'Jerry', 'Patty'],
-    priceSnapshot: 82.99,
-    login: { user: 'matt@example.com', pass: 'example123', pin: '' }, twofa: '', notes: '',
-  },
-  'paramount-plus': {
-    owned: true, tierId: 'essential', cycle: 'monthly', customPrice: null,
-    owner: 'BJ', payer: 'Amanda', billedVia: 'prime-channel',
-    renewalDate: demoDay(9), rotating: false, cancelBy: '',
-    watchers: ['Amanda', 'Jerry'],
-    priceSnapshot: 8.99,
-    login: { user: 'jerry@example.com', pass: '(same as Prime)', pin: '' }, twofa: '', notes: '',
-  },
-  'starz': {
-    owned: true, tierId: 'monthly', cycle: 'monthly', customPrice: 2.99,
-    owner: 'Patty', payer: 'Patty', billedVia: 'direct',
-    renewalDate: demoDay(20), rotating: true, cancelBy: demoDay(4),
-    watchers: ['Patty', 'Nicki'],
-    priceSnapshot: 11.99,
-    login: { user: 'patty@example.com', pass: 'example123', pin: '' },
-    twofa: '', notes: 'On a promo rate — cancel before it jumps to full price',
-  },
+    login: { user: 'layherfam@gmail.com', pass: 'example123', pin: '' },
+  }),
+  'netflix~demo2': demo({ tierId: 'ads', owner: 'Danny & Nicki', priceSnapshot: 8.99 }),
+  'prime-video': demo({
+    tierId: 'prime-annual', cycle: 'annual', owner: 'BJ', renewalDate: demoDay(52), priceSnapshot: 139,
+    login: { user: 'bj@example.com', pass: 'example123', pin: '' },
+    twofa: 'Codes text to BJ’s phone', notes: 'The family hub — every channel rides on this login',
+  }),
+  'hbo-max': demo({
+    tierId: 'standard', owner: 'BJ', billedVia: 'prime-channel', renewalDate: demoDay(6), priceSnapshot: 18.49,
+    notes: 'Watch through the Prime Video app',
+  }),
+  'hbo-max~demo2': demo({ tierId: 'standard', owner: 'Danny', renewalDate: demoDay(12), priceSnapshot: 18.49 }),
+  'paramount-plus': demo({ tierId: 'premium', owner: 'BJ', billedVia: 'prime-channel', renewalDate: demoDay(9), priceSnapshot: 13.99 }),
+  'apple-tv': demo({ tierId: 'monthly', owner: 'BJ', billedVia: 'prime-channel', customPrice: 14.99, priceSnapshot: 14.99 }),
+  'peacock': demo({ tierId: 'premium-plus', owner: 'Matt', renewalDate: demoDay(15), priceSnapshot: 19.99 }),
+  'disney-plus': demo({ tierId: 'basic', owner: 'Tabitha', renewalDate: demoDay(11), priceSnapshot: 12.49 }),
+  'hulu': demo({ tierId: 'ads', owner: 'Tabitha', priceSnapshot: 12.49 }),
+  'youtube-tv': demo({ tierId: 'base', owner: 'Matt', billedVia: 'google', renewalDate: demoDay(1), priceSnapshot: 82.99 }),
+  'hulu-live': demo({ tierId: 'ads', owner: 'Jerry & Patty', priceSnapshot: 99.99 }),
+  'espn': demo({ tierId: 'select', owner: 'Amanda', priceSnapshot: 13.99 }),
+  'amc-plus': demo({ tierId: 'ad-free', owner: 'Nicki', renewalDate: demoDay(18), priceSnapshot: 10.99 }),
+  'starz': demo({
+    tierId: 'monthly', owner: 'Patty', customPrice: 2.99, renewalDate: demoDay(20),
+    rotating: true, cancelBy: demoDay(4), priceSnapshot: 11.99,
+    notes: 'On a promo rate — cancel before it jumps to full price',
+  }),
 };
 
 async function main() {
   const params = new URLSearchParams(location.search);
   const wantedTab = params.get('tab');
-  if (['ours', 'all', 'family'].includes(wantedTab)) state.tab = wantedTab;
+  if (['ours', 'save', 'all', 'family', 'admin'].includes(wantedTab)) state.tab = wantedTab;
   // Set before the store starts pushing updates so onSubs honors it.
   state.demo = params.get('demo') === '1';
+  // ?demo=1&admin=1 shows the Admin tab with sample people (sample data only).
+  state.adminPreview = state.demo && params.get('admin') === '1';
   // ?preview=1 (and ?demo=1) stay in the local sandbox: no sign-in, no reads or
   // writes against the family's Firestore data. Handy for a demo or a poke-around.
   const preview = state.demo || params.get('preview') === '1';
@@ -1408,7 +1537,10 @@ async function main() {
       state.access = access;
       render();
     },
-    onSubs(subs) {
+    onSubs(raw) {
+      // Old spellings in saved owners map onto today's names (fixed on next save).
+      const subs = Object.fromEntries(Object.entries(raw).map(([id, sub]) =>
+        [id, sub && sub.owner ? { ...sub, owner: fixNames(sub.owner) } : sub]));
       state.subs = state.demo ? { ...DEMO_SUBS, ...subs } : subs;
       if (!state.importsChecked && state.store && state.store.mode === 'firebase') {
         state.importsChecked = true;
@@ -1421,18 +1553,36 @@ async function main() {
     },
     onAllowlist(list) {
       state.allowlist = list;
-      if (state.tab === 'family' && !state.sheetId) render();
+      if (state.tab === 'admin' && !state.sheetId) render();
+    },
+    onRequests(list) {
+      state.requests = list;
+      if (!state.sheetId) render();   // the Admin tab badge counts these
+    },
+    onRequestStatus(status) {
+      state.requestStatus = status;
+      if (state.access === 'pending') render();
     },
   }, { preview });
   state.mode = state.store.mode;
   if (state.mode !== 'local') state.demo = false;   // real data always wins
   if (state.demo) state.subs = { ...DEMO_SUBS, ...state.subs };
+  if (state.adminPreview) {
+    state.requests = [
+      { id: 'cousin.eddie@example.com', name: 'Cousin Eddie', photo: '', status: 'pending', requestedAt: Date.now() - 3600e3 },
+      { id: 'random.person@example.com', name: '', photo: '', status: 'denied', requestedAt: Date.now() - 86400e3 },
+    ];
+    state.allowlist = [
+      { email: 'ben.layher@gmail.com', name: 'BJ' },
+      { email: 'family.member@example.com', name: 'A family member' },
+    ];
+  }
   if (state.store.warning) toast(state.store.warning);
   render();
 
   // Deep link straight to one service's sheet, e.g. ...?svc=netflix
   const deepLink = params.get('svc');
-  if (deepLink && svcById(deepLink)) setTimeout(() => openSheet(deepLink), 50);
+  if (deepLink && svcById(serviceIdOf(deepLink))) setTimeout(() => openSheet(deepLink), 50);
 }
 
 main();

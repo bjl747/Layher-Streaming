@@ -1,4 +1,4 @@
-// Pure helpers for Layher Streaming: dates, billing cycles, settle-up math,
+// Pure helpers for Layher Streaming: dates, billing cycles, costs, owners
 // and price drift. No DOM, no Firebase — so they're easy to reason about
 // (and to test with `node --test`).
 
@@ -73,67 +73,48 @@ export function relativeDay(iso, from = todayISO()) {
   return n > 0 ? `in ${n} days` : `${-n} days ago`;
 }
 
-/* ───────────────────────────── Settle up ───────────────────────────── */
+/* ─────────────────────────────── People ─────────────────────────────── */
 
-// A bill can be paid by a couple, written "BJ & Tabitha". Returns the people
-// behind a payer label, so each can be credited an even share.
+// An account can belong to a couple, written "BJ & Tabitha". Returns the
+// people behind a label like that.
+// Names saved before a spelling fix still count as the right person.
+const NAME_FIXES = { Peyton: 'Payton' };
+export const fixNames = (label) =>
+  String(label || '').replace(/\b[A-Z][a-z]+\b/g, (w) => NAME_FIXES[w] || w);
+
 export function payersOf(payer) {
   return String(payer || '').split('&').map((p) => p.trim()).filter(Boolean);
 }
 
-// Given [{ service, payer, cost, watchers }], work out who is up and who is
-// down each month, then the fewest payments that square everyone away.
-export function settleUp(items) {
-  const paid = new Map();
-  const owed = new Map();
-  const add = (map, name, amt) => map.set(name, (map.get(name) || 0) + amt);
+/* ─────────────────────────────── Costs ─────────────────────────────── */
 
-  const counted = [];
-  const unsplit = [];
+export const tierOf = (svc, tierId) =>
+  svc.tiers.find((t) => t.id === tierId) || svc.tiers[0] || null;
 
-  for (const it of items) {
-    const watchers = (it.watchers || []).filter(Boolean);
-    if (!it.payer || !(it.cost > 0)) continue;
-    if (!watchers.length) { unsplit.push(it); continue; }
-    counted.push(it);
-    const payers = payersOf(it.payer);
-    for (const p of payers) add(paid, p, it.cost / payers.length);
-    const share = it.cost / watchers.length;
-    for (const w of watchers) add(owed, w, share);
+// Monthly-equivalent cost of what the family actually pays for one account.
+export function monthlyCost(svc, sub) {
+  if (!sub || !sub.owned) return 0;
+  const custom = sub.customPrice;
+  if (custom != null && custom !== '' && !isNaN(Number(custom))) {
+    const p = Number(custom);
+    return sub.cycle === 'annual' ? p / 12 : p;
   }
-
-  const names = new Set([...paid.keys(), ...owed.keys()]);
-  const balances = [...names].map((name) => ({
-    name,
-    paid: paid.get(name) || 0,
-    share: owed.get(name) || 0,
-    net: (paid.get(name) || 0) - (owed.get(name) || 0),
-  })).sort((a, b) => b.net - a.net);
-
-  return { balances, transfers: transfersFrom(balances), counted, unsplit };
+  const t = tierOf(svc, sub.tierId);
+  if (!t) return 0;
+  if (sub.cycle === 'annual' && t.annual != null) return t.annual / 12;
+  if (t.monthly != null) return t.monthly;
+  if (t.annual != null) return t.annual / 12;
+  return 0;
 }
 
-// Greedy largest-creditor / largest-debtor matching: for household-sized
-// groups this always lands on the minimum number of payments.
-function transfersFrom(balances) {
-  const EPS = 0.005;
-  const creditors = balances.filter((b) => b.net > EPS)
-    .map((b) => ({ name: b.name, amt: b.net })).sort((a, b) => b.amt - a.amt);
-  const debtors = balances.filter((b) => b.net < -EPS)
-    .map((b) => ({ name: b.name, amt: -b.net })).sort((a, b) => b.amt - a.amt);
+/* ─────────────────────────── Record ids ─────────────────────────── */
+// Each saved account is one Firestore doc. The first account for a service
+// uses the service id ("netflix"); another home's account of the same
+// service gets a suffix ("netflix~lq3x9a").
 
-  const out = [];
-  let i = 0, j = 0;
-  while (i < debtors.length && j < creditors.length) {
-    const amt = Math.min(debtors[i].amt, creditors[j].amt);
-    if (amt > EPS) out.push({ from: debtors[i].name, to: creditors[j].name, amount: amt });
-    debtors[i].amt -= amt;
-    creditors[j].amt -= amt;
-    if (debtors[i].amt <= EPS) i++;
-    if (creditors[j].amt <= EPS) j++;
-  }
-  return out;
-}
+export const serviceIdOf = (recordId) => String(recordId || '').split('~')[0];
+
+export const newRecordId = (serviceId, now = Date.now()) => `${serviceId}~${now.toString(36)}`;
 
 /* ────────────────────────── Price drift watch ────────────────────────── */
 

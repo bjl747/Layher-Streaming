@@ -1,5 +1,6 @@
-// End-to-end checks for the interactive bits: watcher chips, renewal dates,
-// rotation, the price watcher, and settle-up.
+// End-to-end checks for the interactive bits: saving a service, renewal dates,
+// rotation, the price watcher, the Save tab, another home's account, and the
+// Family tab.
 //
 // These need a browser and the dev server:
 //   npm install --no-save playwright-core
@@ -22,7 +23,7 @@ const ok = (label, cond, extra = '') => {
   console.log(`${cond ? 'PASS' : 'FAIL'}  ${label}${extra ? '  → ' + extra : ''}`);
 };
 
-// ── 1. Fresh state: mark a service as ours, set watchers + renewal, save ──
+// ── 1. Fresh state: mark a service as ours, set renewal, save ──
 await page.goto(`${BASE}/?preview=1&svc=hulu`, { waitUntil: 'networkidle' });
 await page.waitForSelector('.sheet');
 
@@ -31,17 +32,10 @@ await page.waitForSelector('#f-renewal');
 ok('owned switch reveals the owned form', await page.isVisible('#f-renewal'));
 
 await page.selectOption('#f-owner', 'Nicki');
-await page.selectOption('#f-payer', 'Nicki');
+ok('no who-pays field on the sheet', (await page.$('#f-payer')) === null);
+ok('sheet explains sharing between homes', (await page.textContent('.share-card')).includes('Sharing between homes'));
 await page.fill('#f-renewal', '2026-09-02');
-await page.click('.wchip:has-text("Nicki")');
-await page.click('.wchip:has-text("Danny")');
-const onChips = await page.$$eval('.wchip.on', (els) => els.map((e) => e.textContent.trim()));
-ok('watcher chips toggle on', JSON.stringify([...onChips].sort()) === '["Danny","Nicki"]', onChips.join(','));
-
-await page.click('.wchip:has-text("Danny")');                     // toggle back off
-const afterOff = await page.$$eval('.wchip.on', (els) => els.map((e) => e.textContent.trim()));
-ok('watcher chips toggle off', JSON.stringify(afterOff) === '["Nicki"]', afterOff.join(','));
-await page.click('.wchip:has-text("Danny")');
+ok('no watcher picker on the sheet', (await page.$('.wchip')) === null);
 
 await page.fill('#f-login-user', 'nicki@example.com');
 await page.click('[data-action="save-sub"]');
@@ -49,9 +43,8 @@ await page.waitForTimeout(500);
 
 const saved = await page.evaluate(() =>
   JSON.parse(localStorage.getItem('layher-streaming/subscriptions'))?.hulu);
-ok('save persists watchers', JSON.stringify(saved?.watchers) === '["Nicki","Danny"]', JSON.stringify(saved?.watchers));
 ok('save persists renewal date', saved?.renewalDate === '2026-09-02', saved?.renewalDate);
-ok('save stamps priceSnapshot', saved?.priceSnapshot === 11.99, String(saved?.priceSnapshot));
+ok('save stamps priceSnapshot', saved?.priceSnapshot === 12.49, String(saved?.priceSnapshot));
 ok('save keeps login', saved?.login?.user === 'nicki@example.com');
 
 // ── 2. Home tab reflects the new sub ──
@@ -79,7 +72,7 @@ ok('rotation watch card lists it', rotateRows.some((r) => r.includes('Hulu')), r
 await page.goto(`${BASE}/?preview=1&svc=hulu`, { waitUntil: 'networkidle' });
 await page.waitForSelector('.sheet-body');
 await page.evaluate(() => { document.querySelector('.sheet-body').scrollTop = 300; });
-await page.click('.wchip:has-text("Matt")');
+await page.$eval('[data-action="pick-cycle"][data-cycle="annual"]', (el) => el.click());   // re-render without scrolling
 await page.waitForTimeout(200);
 const scrollTop = await page.evaluate(() => document.querySelector('.sheet-body').scrollTop);
 ok('sheet holds scroll position', scrollTop > 100, 'scrollTop=' + scrollTop);
@@ -99,13 +92,72 @@ const snap = await page.evaluate(() =>
   JSON.parse(localStorage.getItem('layher-streaming/subscriptions'))?.netflix?.priceSnapshot);
 ok('acknowledge rewrites the snapshot', snap === 19.99, String(snap));
 
-// ── 6. Settle-up totals on the family tab ──
+// ── 6. No fair-share leftovers on the home tab ──
+await page.click('[data-action="tab"][data-tab="ours"]');
+await page.waitForTimeout(300);
+const oursText = await page.textContent('#tab-content');
+ok('home tab never says who pays', !/\bpays\b|who pays/i.test(oursText), (oursText.match(/.{0,20}\bpays\b.{0,20}/) || [''])[0]);
+ok('home tab links to the Save tab', (await page.$('.save-teaser')) !== null);
+
+// ── 7. Save tab finds the demo's doubles ──
+await page.click('[data-action="tab"][data-tab="save"]');
+await page.waitForTimeout(300);
+const saveText = (await page.textContent('#tab-content')).replace(/\s+/g, ' ');
+ok('save total adds up', saveText.includes('$56'), saveText.slice(0, 120));
+const owned = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('layher-streaming/subscriptions')) || {}).length);
+const gridRows = await page.$$eval('#tab-content .save-item .grid-name b', (els) => els.map((e) => e.textContent));
+ok('every service the family has gets a row', gridRows.length >= 12 && new Set(gridRows).size === gridRows.length, gridRows.join(', '));
+ok('HBO Max paid twice is flagged', /Consolidate.*HBO Max up to \$18\.49\/mo.*2 separate accounts: BJ and Danny/.test(saveText));
+ok('the app never tells anyone whose account to keep or cancel', !/\bKeep\b|can cancel|\bCancel\b/.test(saveText), (saveText.match(/.{30}(Keep|[Cc]ancel).{30}/) || [''])[0]);
+ok('ESPN inside Hulu + Live TV is flagged', saveText.includes('Hulu + Live TV already comes with Hulu, Disney+ and ESPN Select. The separate ESPN'));
+ok('Disney+ and Hulu priced as the Duo', saveText.includes('Disney+ & Hulu Duo (with ads)'));
+ok('Netflix listed under each home needs its own', /Each home needs its own.*Netflix/.test(saveText));
+ok('rows show which homes have it', (await page.$$('#tab-content .home-chip.has')).length > 0);
+void owned;
+ok('Prime stream gauge shows 4 lit', (await page.$$('.stream-bar .seg.on')).length === 4);
+ok('each card gives the stream rule', saveText.includes('Streams at once: 2 at once. Extra Members get their own 1 screen.'));
+ok('merged accounts say how many homes would share the streams', /HBO Max.*If merged, 2 homes would share them/.test(saveText));
+ok('no Admin tab for anyone but BJ', (await page.$('[data-action="tab"][data-tab="admin"]')) === null);
+
+// ── 8. Family tab: one card per home ──
 await page.click('[data-action="tab"][data-tab="family"]');
 await page.waitForTimeout(300);
-const transfers = await page.$$eval('.settle-row', (els) => els.length);
-ok('settle-up lists transfers', transfers === 8, 'rows=' + transfers);
-const nets = await page.$$eval('.bal-net', (els) => els.map((e) => e.textContent.trim()));
-ok('settle-up shows every balance', nets.length === 9, 'balances=' + nets.length);
+const cards = await page.$$eval('.member-card', (els) => els.length);
+ok('family tab lists the 4 homes', cards === 4, 'cards=' + cards);
+const famText = await page.textContent('#tab-content');
+ok('Amanda is in Jerry & Patty’s home', /Jerry & Patty’s[\s\S]*Amanda/.test(famText));
+ok('settle-up is gone', (await page.$('.settle-row')) === null && !famText.includes('Settle up'));
+ok('family tab no longer manages who gets in', !famText.includes('Who can open') && (await page.$('#add-email-form')) === null);
+
+// ── 8b. Admin tab (sample data) ──
+await page.goto(`${BASE}/?demo=1&admin=1&tab=admin`, { waitUntil: 'networkidle' });
+await page.waitForTimeout(300);
+const adminText = (await page.textContent('#tab-content')).replace(/\s+/g, ' ');
+ok('admin tab lists people waiting, with approve and deny', /Waiting for you ?1.*Cousin Eddie.*Approve.*Deny/.test(adminText), adminText.slice(0, 120));
+ok('admin tab shows who can open the app', /Who can open the app ?2.*BJ.*You/.test(adminText));
+ok('admin tab badge counts who is waiting', (await page.textContent('[data-tab="admin"] .nav-dot')) === '1');
+
+// ── 9. A second home's account of the same service ──
+await page.goto(`${BASE}/?preview=1`, { waitUntil: 'domcontentloaded' });
+await page.evaluate(() => localStorage.clear());
+await page.goto(`${BASE}/?preview=1&svc=netflix`, { waitUntil: 'networkidle' });
+await page.waitForSelector('#f-owned');
+await page.click('#f-owned');
+await page.selectOption('#f-owner', 'BJ');
+await page.click('[data-action="save-sub"]');
+await page.waitForTimeout(500);
+await page.click('[data-action="tab"][data-tab="ours"]');
+await page.click('[data-action="open"][data-id="netflix"]');
+await page.waitForSelector('[data-action="add-account"]');
+await page.click('[data-action="add-account"]');
+await page.waitForSelector('#f-owner');
+await page.selectOption('#f-owner', 'Danny & Nicki');
+await page.click('[data-action="save-sub"]');
+await page.waitForTimeout(500);
+const keys = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('layher-streaming/subscriptions')) || {}));
+ok('second account saves under its own id', keys.includes('netflix') && keys.some((k) => k.startsWith('netflix~')), keys.join(','));
+const rows = await page.$$eval('.svc-row .nm', (els) => els.map((e) => e.textContent).filter((t) => t === 'Netflix'));
+ok('both Netflix accounts listed on the home tab', rows.length === 2, 'rows=' + rows.length);
 
 console.log(errors.length ? '\nJS ERRORS:\n' + errors.join('\n') : '\nNo JS errors.');
 await browser.close();

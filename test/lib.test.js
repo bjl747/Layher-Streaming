@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  todayISO, parseISO, nextCharge, daysUntil, relativeDay, fmtDate, settleUp, priceDrift, payersOf,
+  todayISO, parseISO, nextCharge, daysUntil, relativeDay, fmtDate, priceDrift, payersOf,
+  PRIMARY_ADMIN, normalizeEmail, isPrimaryAdmin,
 } from '../public/lib.js';
 
 const T = '2026-08-23';
@@ -48,43 +49,9 @@ test('daysUntil and relativeDay read naturally', () => {
   assert.equal(fmtDate('2026-08-23'), 'Aug 23');
 });
 
-test('settleUp splits each service among its watchers', () => {
-  const { balances, transfers } = settleUp([
-    { service: 'Netflix', payer: 'BJ', cost: 30, watchers: ['BJ', 'Patty', 'Jerry'] },
-  ]);
-  const bj = balances.find((b) => b.name === 'BJ');
-  assert.equal(bj.paid, 30);
-  assert.equal(Math.round(bj.share * 100) / 100, 10);
-  assert.equal(Math.round(bj.net * 100) / 100, 20);
-  assert.equal(transfers.length, 2);
-  assert.ok(transfers.every((t) => t.to === 'BJ' && Math.round(t.amount * 100) / 100 === 10));
-});
 
-test('settleUp nets opposing debts into fewer payments', () => {
-  const { transfers } = settleUp([
-    { service: 'A', payer: 'BJ', cost: 20, watchers: ['BJ', 'Patty'] },
-    { service: 'B', payer: 'Patty', cost: 20, watchers: ['BJ', 'Patty'] },
-  ]);
-  assert.equal(transfers.length, 0, 'even trade needs no payment');
-});
 
-test('settleUp sets aside services with no watchers', () => {
-  const { unsplit, counted, transfers } = settleUp([
-    { service: 'Hulu', payer: 'BJ', cost: 12, watchers: [] },
-    { service: 'Max', payer: 'BJ', cost: 10, watchers: ['Patty'] },
-  ]);
-  assert.deepEqual(unsplit.map((u) => u.service), ['Hulu']);
-  assert.deepEqual(counted.map((c) => c.service), ['Max']);
-  assert.deepEqual(transfers, [{ from: 'Patty', to: 'BJ', amount: 10 }]);
-});
 
-test('settleUp ignores free services and missing payers', () => {
-  const { balances } = settleUp([
-    { service: 'Tubi', payer: 'BJ', cost: 0, watchers: ['BJ'] },
-    { service: 'Peacock', payer: '', cost: 10, watchers: ['BJ'] },
-  ]);
-  assert.deepEqual(balances, []);
-});
 
 test('priceDrift only fires on a real change', () => {
   assert.equal(priceDrift(9.99, 9.99), null);
@@ -100,14 +67,27 @@ test('payersOf splits a couple into two people', () => {
   assert.deepEqual(payersOf(''), []);
 });
 
-test('settleUp credits a couple-paid bill half to each', () => {
-  const { balances } = settleUp([
-    { service: 'HBO Max', payer: 'BJ & Tabitha', cost: 20, watchers: ['BJ', 'Tabitha'] },
-  ]);
-  const bj = balances.find((b) => b.name === 'BJ');
-  const tab = balances.find((b) => b.name === 'Tabitha');
-  assert.equal(bj.paid, 10);
-  assert.equal(tab.paid, 10);
-  assert.equal(Math.round(bj.net * 100), 0);
-  assert.ok(!balances.some((b) => b.name === 'BJ & Tabitha'));
+
+test('old spelling Peyton still maps to Payton', async () => {
+  const { fixNames } = await import('../public/lib.js');
+  assert.equal(fixNames('Matt & Peyton'), 'Matt & Payton');
+  assert.equal(fixNames('Peyton'), 'Payton');
+  assert.equal(fixNames('BJ & Tabitha'), 'BJ & Tabitha');
+});
+
+test('normalizeEmail trims and lowercases', () => {
+  assert.equal(normalizeEmail('  BJ@Gmail.COM '), 'bj@gmail.com');
+  assert.equal(normalizeEmail(null), '');
+});
+
+test('isPrimaryAdmin matches only the admin, regardless of case', () => {
+  assert.equal(isPrimaryAdmin(PRIMARY_ADMIN), true);
+  assert.equal(isPrimaryAdmin(' Ben.Layher@Gmail.com '), true);
+  assert.equal(isPrimaryAdmin('tabitha@gmail.com'), false);
+  assert.equal(isPrimaryAdmin(''), false);
+  assert.equal(isPrimaryAdmin(null), false);
+});
+
+test('the primary admin is the address BJ bootstrapped', () => {
+  assert.equal(PRIMARY_ADMIN, 'ben.layher@gmail.com');
 });

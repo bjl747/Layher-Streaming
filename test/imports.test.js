@@ -11,44 +11,104 @@ const fakeStore = () => {
 test('imports the Amazon channels onto BJ’s Prime account', async () => {
   const store = fakeStore();
   const names = await applyImports(store, {}, '2026-12-01');
-  assert.deepEqual(Object.keys(store.saved).sort(), ['apple-tv', 'hbo-max', 'paramount-plus', 'pbs-kids']);
+  const amazon = Object.fromEntries(Object.entries(store.saved)
+    .filter(([, r]) => r.importTag === 'amazon-channels-2026-12'));
+  assert.deepEqual(Object.keys(amazon).sort(), ['apple-tv', 'hbo-max', 'paramount-plus', 'pbs-kids']);
   assert.ok(!('pure-flix' in store.saved), 'cancelled service stays off the list');
-  for (const rec of Object.values(store.saved)) {
+  for (const rec of Object.values(amazon)) {
     assert.equal(rec.owned, true);
     assert.equal(rec.owner, 'BJ');
-    assert.equal(rec.payer, 'BJ & Tabitha');
     assert.equal(rec.billedVia, 'prime-channel');
   }
   assert.equal(store.saved['apple-tv'].customPrice, 14.99);
   assert.equal(store.saved['hbo-max'].tierId, 'premium');
   assert.equal(store.saved['hbo-max'].renewalDate, '2026-12-22');
-  assert.equal(names.length, 4);
+  assert.equal(names.length, 20);
 });
 
-test('keeps logins and watchers already saved, and runs only once', async () => {
+test('adds Danny’s Fandango at Home (old Vudu) library', async () => {
+  const store = fakeStore();
+  await applyImports(store, {}, '2026-12-01');
+  const f = store.saved['fandango-at-home'];
+  assert.equal(f.owned, true);
+  assert.equal(f.owner, 'Danny');
+  assert.equal(f.tierId, 'free');
+  assert.equal(f.priceSnapshot, 0);
+});
+
+test('never touches an account the home already has, and runs only once', async () => {
   const store = fakeStore();
   const existing = {
     'hbo-max': {
-      owned: true, tierId: 'standard', owner: 'Jerry', payer: 'Jerry', billedVia: 'direct',
-      login: { user: 'me@example.com', pass: 'secret', pin: '1234' }, watchers: ['BJ'], notes: 'keep me',
-      updatedAt: 'x', updatedBy: 'y',
+      owned: true, tierId: 'standard', owner: 'Tabitha', billedVia: 'direct',
+      login: { user: 'me@example.com', pass: 'secret', pin: '1234' }, notes: 'keep me',
     },
   };
   await applyImports(store, existing, '2026-12-01');
-  const hbo = store.saved['hbo-max'];
-  assert.equal(hbo.login.pass, 'secret');
-  assert.deepEqual(hbo.watchers, ['BJ']);
-  assert.equal(hbo.notes, 'keep me');
-  assert.equal(hbo.tierId, 'premium');
-  assert.ok(!('updatedAt' in hbo));
+  assert.ok(!('hbo-max' in store.saved), 'Tabitha’s HBO Max is left exactly as saved');
+  assert.ok(!('hbo-max~bj-tabitha' in store.saved), 'and no duplicate is made for their home');
+  assert.ok('hbo-max~matt-payton' in store.saved, 'Matt & Payton’s own HBO Max still goes in');
 
   const again = fakeStore();
-  await applyImports(again, store.saved, '2026-12-02');
+  await applyImports(again, { ...existing, ...store.saved }, '2026-12-02');
   assert.deepEqual(again.saved, {});
+});
+
+test('another home’s account of the same service is never overwritten', async () => {
+  const store = fakeStore();
+  const existing = { 'hbo-max': { owned: true, tierId: 'standard', owner: 'Jerry', billedVia: 'direct' } };
+  await applyImports(store, existing, '2026-12-01');
+  assert.ok(!('hbo-max' in store.saved), 'Jerry’s HBO Max left alone');
+  assert.equal(store.saved['hbo-max~bj-tabitha'].owner, 'BJ');
 });
 
 test('stops running after its end date', async () => {
   const store = fakeStore();
   await applyImports(store, {}, '2027-02-01');
   assert.deepEqual(store.saved, {});
+});
+
+test('Danny & Nicki’s services land as their own accounts, not over BJ’s', async () => {
+  const store = fakeStore();
+  await applyImports(store, {}, '2026-12-01');
+  const s = store.saved;
+  // BJ's Apple TV (Prime channel) is untouched; theirs is a second account.
+  assert.equal(s['apple-tv'].owner, 'BJ');
+  assert.equal(s['apple-tv'].billedVia, 'prime-channel');
+  assert.equal(s['apple-tv~danny-nicki'].owner, 'Danny & Nicki');
+  assert.equal(s['apple-tv~danny-nicki'].billedVia, 'apple');
+  // Nothing else of theirs collided, so those use the plain ids.
+  assert.equal(s['disney-plus'].customPrice, 21.99);
+  assert.equal(s['disney-plus'].billedVia, 'bundle');
+  assert.equal(s['hulu'].customPrice, 0);
+  assert.equal(s['youtube-tv'].rotating, true);
+  assert.equal(s['netflix'].owner, 'Danny & Nicki');
+});
+
+test('an existing Netflix from another home gets a second account', async () => {
+  const store = fakeStore();
+  const existing = { netflix: { owned: true, tierId: 'premium', owner: 'BJ', login: { user: 'bj', pass: 'x', pin: '' } } };
+  await applyImports(store, existing, '2026-12-01');
+  assert.ok(!('netflix' in store.saved), 'BJ’s Netflix is left alone');
+  assert.equal(store.saved['netflix~danny-nicki'].owner, 'Danny & Nicki');
+});
+
+test('a service they already typed in themselves is left alone', async () => {
+  const store = fakeStore();
+  const existing = {
+    'netflix~mx5jcc': { owned: true, tierId: 'ads', owner: 'Nicki', notes: 'kids profile' },
+    'netflix': { owned: true, tierId: 'premium', owner: 'BJ' },
+  };
+  await applyImports(store, existing, '2026-12-01');
+  assert.ok(!('netflix' in store.saved) && !('netflix~mx5jcc' in store.saved), 'neither Netflix is touched');
+  assert.ok(!('netflix~danny-nicki' in store.saved), 'and Danny & Nicki get no duplicate');
+  assert.equal(store.saved['netflix~matt-payton'].owner, 'Payton');
+});
+
+test('a second run adds nothing', async () => {
+  const first = fakeStore();
+  await applyImports(first, {}, '2026-12-01');
+  const again = fakeStore();
+  await applyImports(again, first.saved, '2026-12-02');
+  assert.deepEqual(again.saved, {});
 });

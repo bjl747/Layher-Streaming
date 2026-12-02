@@ -27,7 +27,7 @@ export async function createStore(handlers, { preview = false } = {}) {
 
 /* ───────────────────────── localStorage backend ───────────────────────── */
 
-function createLocalStore({ onAuth, onAccess, onSubs, onAllowlist }, warning) {
+function createLocalStore({ onAuth, onAccess, onSubs, onAllowlist, onRequests }, warning) {
   const read = () => {
     try { return JSON.parse(localStorage.getItem(LS_KEY)) || {}; }
     catch { return {}; }
@@ -44,6 +44,7 @@ function createLocalStore({ onAuth, onAccess, onSubs, onAllowlist }, warning) {
     onAccess('ok');
     onSubs(subs);
     onAllowlist([]);
+    if (onRequests) onRequests([]);
   });
 
   // Keep multiple open tabs in sync.
@@ -71,6 +72,9 @@ function createLocalStore({ onAuth, onAccess, onSubs, onAllowlist }, warning) {
     },
     async addFamilyEmail() { throw new Error('Family access works once Firebase is set up.'); },
     async removeFamilyEmail() { throw new Error('Family access works once Firebase is set up.'); },
+    async approveRequest() { throw new Error('Family access works once Firebase is set up.'); },
+    async denyRequest() { throw new Error('Family access works once Firebase is set up.'); },
+    async clearRequest() { throw new Error('Family access works once Firebase is set up.'); },
   };
 }
 
@@ -95,7 +99,7 @@ function explainAuthError(err) {
 
 /* ─────────────────────────── Firebase backend ─────────────────────────── */
 
-async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowlist }) {
+async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowlist, onRequests, onRequestStatus }) {
   const [{ initializeApp }, authMod, fsMod] = await Promise.all([
     import(`${SDK}/firebase-app.js`),
     import(`${SDK}/firebase-auth.js`),
@@ -118,11 +122,12 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
 
   let unsubSubs = null;
   let unsubAllow = null;
+  let unsubRequests = null;
+  let unsubMine = null;    // a waiting person's own allowlist entry + request
 
   const stopWatches = () => {
-    if (unsubSubs) unsubSubs();
-    if (unsubAllow) unsubAllow();
-    unsubSubs = unsubAllow = null;
+    for (const u of [unsubSubs, unsubAllow, unsubRequests, unsubMine]) if (u) u();
+    unsubSubs = unsubAllow = unsubRequests = unsubMine = null;
   };
 
   const startWatches = () => {
@@ -139,6 +144,8 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
         onAccess(err.code === 'permission-denied' ? 'pending' : 'error');
       }
     );
+    // Only BJ can see who's approved and who's asking.
+    if (!isPrimaryAdmin(auth.currentUser && auth.currentUser.email)) return;
     unsubAllow = onSnapshot(
       collection(db, 'allowlist'),
       (snap) => {
@@ -149,12 +156,53 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
       },
       (err) => console.warn('allowlist watch failed', err)
     );
+    unsubRequests = onSnapshot(
+      collection(db, 'accessRequests'),
+      (snap) => {
+        const list = [];
+        snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+        list.sort((a, b) => (b.requestedAt?.seconds || 0) - (a.requestedAt?.seconds || 0));
+        if (onRequests) onRequests(list);
+      },
+      (err) => console.warn('requests watch failed', err)
+    );
+  };
+
+  // Someone who isn't approved yet: file their request (once) and wait. When
+  // BJ approves, their allowlist entry appears and the app opens by itself.
+  const waitForApproval = async (user, email) => {
+    const reqRef = doc(db, 'accessRequests', email);
+    try {
+      const existing = await getDoc(reqRef);
+      if (!existing.exists()) {
+        await setDoc(reqRef, {
+          email,
+          name: String(user.displayName || '').slice(0, 100),
+          photo: String(user.photoURL || '').slice(0, 2000),
+          status: 'pending',
+          requestedAt: serverTimestamp(),
+        });
+      }
+    } catch (err) {
+      console.error('could not file access request', err);
+    }
+    const unA = onSnapshot(doc(db, 'allowlist', email), (snap) => {
+      if (snap.exists()) {
+        stopWatches();
+        onAccess('ok');
+        startWatches();
+      }
+    }, (err) => console.warn('waiting for approval', err));
+    const unR = onSnapshot(reqRef, (snap) => {
+      if (onRequestStatus) onRequestStatus(snap.exists() ? snap.data().status : null);
+    }, (err) => console.warn('request status', err));
+    unsubMine = () => { unA(); unR(); };
   };
 
   // First run: the primary admin adds themselves, so the allowlist never has
   // to be seeded by hand in the Firebase console. The rules allow this for
   // exactly one address — for anyone else the write is refused and they land
-  // on the normal "ask someone to add you" screen.
+  // on the "waiting for BJ" screen.
   const bootstrapAdmin = async (email, user) => {
     try {
       await setDoc(doc(db, 'allowlist', email), {
@@ -187,6 +235,7 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
         return;
       }
       onAccess('pending');
+      await waitForApproval(user, email);
     } catch (err) {
       console.error('access check failed', err);
       onAccess(err.code === 'permission-denied' ? 'pending' : 'error');
@@ -246,14 +295,31 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
     async deleteSubscription(id) {
       await deleteDoc(doc(db, 'subscriptions', id));
     },
+    // Approve someone ahead of time (they sign in and go straight in).
     async addFamilyEmail(email, name) {
-      const id = String(email || '').trim().toLowerCase();
+      const id = normalizeEmail(email);
       if (!id || !id.includes('@')) throw new Error('That does not look like an email address.');
+      if (!isPrimaryAdmin(auth.currentUser && auth.currentUser.email)) {
+        throw new Error('Only BJ can approve people.');
+      }
       await setDoc(doc(db, 'allowlist', id), {
         name: name || '',
-        addedBy: (auth.currentUser && auth.currentUser.email) || null,
+        addedBy: auth.currentUser.email,
         addedAt: serverTimestamp(),
       });
+      await deleteDoc(doc(db, 'accessRequests', id)).catch(() => {});
+    },
+    async approveRequest(email, name) {
+      await this.addFamilyEmail(email, name);
+    },
+    async denyRequest(email) {
+      if (!isPrimaryAdmin(auth.currentUser && auth.currentUser.email)) {
+        throw new Error('Only BJ can turn down requests.');
+      }
+      await setDoc(doc(db, 'accessRequests', normalizeEmail(email)), { status: 'denied' }, { merge: true });
+    },
+    async clearRequest(email) {
+      await deleteDoc(doc(db, 'accessRequests', normalizeEmail(email)));
     },
     async removeFamilyEmail(email) {
       const id = normalizeEmail(email);
