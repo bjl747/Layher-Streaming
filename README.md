@@ -20,7 +20,8 @@ and Matt & Payton's. The point is one vault that helps the whole family spend le
 
 | | |
 |---|---|
-| **Cost dashboard** | Family total per month and per year |
+| **Ours tab** | Just your home's services, total, bills coming up and price changes. Whose home it is comes from who BJ says the login is (Admin tab), else the Google name, else you pick once on this device |
+| **Admin tab (BJ only)** | Approve or turn down sign-in requests, remove people, say who each login is, and move people between homes or add someone — homes are labeled by who lives there ("Jerry, Patty & Amanda's") |
 | **Charging soon** | Every bill landing in the next 14 days, with the running total |
 | **Price watcher** | Flags a service when its published price no longer matches what we last confirmed — one tap to accept the new price |
 | **Rotation planner** | Mark a service "we rotate this one", set a cancel-by date, and it stays on the home tab until you deal with it |
@@ -141,6 +142,7 @@ do any of this; the database rules enforce it, not just the app.
   `firestore.rules` — change both together) can read the list, approve, edit
   or remove anyone. The admin can't be removed and can add themselves on first
   sign-in. Everyone else can only check their own entry.
+- `settings/homes` — who lives in which home (`{ homes: [{ id, members }] }`). Everyone approved can read it; only BJ can change it. Home ids never change.
 - `accessRequests/{email}` — "let me in" requests. A signed-in Google user can
   file one pending request for their own address and see its status; only the
   admin can see the list, approve (which writes the allowlist) or deny.

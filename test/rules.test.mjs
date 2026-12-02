@@ -215,3 +215,20 @@ test('approve → in; remove → out', async () => {
   await google(BJ).doc(`allowlist/${EDDIE}`).delete();
   await assertFails(eddie.doc('subscriptions/netflix').get());
 });
+
+/* ── Who lives where (settings/homes) ── */
+
+test('homes: family can read them, only BJ can change them', async () => {
+  const homes = { homes: [{ id: 'bj-tabitha', members: ['BJ', 'Tabitha', 'Amanda'] }] };
+  await assertSucceeds(google(BJ).doc('settings/homes').set(homes));
+  await assertSucceeds(google(TABITHA).doc('settings/homes').get());
+  await assertFails(google(TABITHA).doc('settings/homes').set(homes));
+  await assertFails(google(EDDIE).doc('settings/homes').get());
+  await assertFails(signedOut().doc('settings/homes').get());
+  await assertFails(password(BJ).doc('settings/homes').set(homes));
+});
+
+test('family cannot change who a login belongs to', async () => {
+  await assertFails(google(TABITHA).doc(`allowlist/${TABITHA}`).set({ name: 'Tabitha', person: 'BJ' }, { merge: true }));
+  await assertSucceeds(google(BJ).doc(`allowlist/${TABITHA}`).set({ person: 'Tabitha' }, { merge: true }));
+});

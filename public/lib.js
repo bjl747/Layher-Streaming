@@ -83,7 +83,7 @@ export const fixNames = (label) =>
   String(label || '').replace(/\b[A-Z][a-z]+\b/g, (w) => NAME_FIXES[w] || w);
 
 export function payersOf(payer) {
-  return String(payer || '').split('&').map((p) => p.trim()).filter(Boolean);
+  return String(payer || '').split(/[&,]/).map((p) => p.trim()).filter(Boolean);
 }
 
 /* ─────────────────────────────── Costs ─────────────────────────────── */

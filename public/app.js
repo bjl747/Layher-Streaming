@@ -2,7 +2,7 @@
 // Vanilla JS, no build step. Data catalog lives in data.js, persistence in store.js.
 
 import {
-  SERVICES, CATEGORIES, FAMILY, COUPLES, HOUSEHOLDS, PRIME_STREAMS, PRICES_VERIFIED, BUNDLE_NOTES, SHARING,
+  SERVICES, CATEGORIES, FAMILY, HOUSEHOLDS, PRIME_STREAMS, PRICES_VERIFIED, BUNDLE_NOTES, SHARING, applyHomes, homeLabel,
 } from './data.js';
 import { createStore } from './store.js';
 import {
@@ -23,6 +23,9 @@ const state = {
   allowlist: [],       // [{ email, name, addedBy }] — BJ only
   requests: [],        // access requests waiting on BJ — BJ only
   requestStatus: null, // a waiting person's own request: 'pending' | 'denied' | null
+  me: null,            // this login's allowlist entry — { person } says who BJ says they are
+  homeChoice: null,    // a home this device picked by hand (overrides the guess)
+  homePickerOpen: false,
   tab: 'ours',         // ours | save | all | family
   query: '',
   sheetId: null,       // open record id, or null
@@ -43,8 +46,14 @@ const BILLING_ROUTES = [
   ['other', 'Other'],
 ];
 
-const COUPLE_LABELS = COUPLES.map((c) => c.join(' & '));
-const OWNER_OPTIONS = [...FAMILY, ...COUPLE_LABELS, 'Shared', 'Other'];
+// "Account owner" choices: each person, each home with more than one person,
+// plus whatever was already saved (so an old value is never silently lost).
+function ownerOptions(current = '') {
+  const homes = HOUSEHOLDS.filter((h) => h.members.length > 1).map((h) => h.short);
+  const list = [...new Set([...FAMILY, ...homes, 'Shared', 'Other'])];
+  if (current && !list.includes(current)) list.push(current);
+  return list;
+}
 
 const MEMBER_COLORS = [
   '#8b7bff', '#5ac8fa', '#34d399', '#fbbf24', '#f87171',
@@ -70,7 +79,7 @@ function fmtMoney(n) {
 }
 
 function memberColor(name) {
-  const i = OWNER_OPTIONS.indexOf(name);
+  const i = FAMILY.indexOf(name);
   return MEMBER_COLORS[(i >= 0 ? i : name.length) % MEMBER_COLORS.length];
 }
 
@@ -331,6 +340,42 @@ function renderTab() {
   return renderOursTab();
 }
 
+/* ── Whose home is this? ── */
+
+const HOME_KEY = 'layher-streaming/home';
+
+// Who's using the app: who BJ said this login is, else a match on the Google
+// name ("Tabitha Layher" → Tabitha), else BJ for the admin account.
+function viewerPerson() {
+  const set = state.me && state.me.person;
+  if (set && FAMILY.includes(set)) return set;
+  const first = String((state.user && state.user.name) || '').trim().split(/\s+/)[0].toLowerCase();
+  const byName = FAMILY.find((n) => n.toLowerCase() === first);
+  if (byName) return byName;
+  if (isPrimaryAdmin(state.user && state.user.email) || state.demo) return 'BJ';
+  return null;
+}
+
+// The home the Ours tab shows: one picked on this device, else the person's.
+function viewerHome() {
+  const picked = HOUSEHOLDS.find((h) => h.id === state.homeChoice);
+  if (picked) return picked;
+  const person = viewerPerson();
+  return person ? householdOf(person) : null;
+}
+
+function renderHomePicker(current) {
+  return `
+    <div class="card home-picker">
+      <div class="tip-head"><span>🏠</span><span>${current ? 'Show a different home' : 'Which home is yours?'}</span></div>
+      <p class="muted-line" style="margin:0.3rem 0 0.6rem">This tab shows just your home’s services. The Family tab shows everyone’s.</p>
+      <div class="home-picker-btns">
+        ${HOUSEHOLDS.map((h) => `
+          <button class="btn ${current && current.id === h.id ? 'primary' : 'ghost'} sm" data-action="set-home" data-home="${esc(h.id)}">${esc(h.short)}</button>`).join('')}
+      </div>
+    </div>`;
+}
+
 /* ── Ours tab ── */
 
 const SVC_ORDER = new Map(SERVICES.map((s, i) => [s.id, i]));
@@ -407,10 +452,14 @@ function renewalHint(d) {
 }
 
 function renderOursTab() {
-  const owned = ownedEntries();
+  const home = viewerHome();
+  if (!home) return renderHomePicker(null);
+  const everyone = ownedEntries();
+  const owned = everyone.filter((e) => householdOf(e.sub.owner)?.id === home.id);
+  const noOwner = everyone.filter((e) => !householdOf(e.sub.owner));
   const total = owned.reduce((sum, e) => sum + monthlyCost(e.svc, e.sub), 0);
 
-  const savings = findSavings(owned);
+  const savings = findSavings(everyone);   // the Save tab looks across every home
   const savingsCount = savings.doubles.filter((d) => d.save > 0).length + savings.moves.length;
   const upcoming = upcomingCharges(owned);
   const upcomingTotal = upcoming.reduce((sum, u) => sum + (u.amount || 0), 0);
@@ -430,10 +479,12 @@ function renderOursTab() {
 
   return `
     <div class="card summary-card">
-      <div class="summary-label">Family streaming total</div>
+      <div class="summary-label home-label">${esc(home.name)} streaming
+        <button class="link-btn" data-action="toggle-home-picker">${state.homePickerOpen ? 'close' : 'change'}</button></div>
       <div class="summary-total">${fmtMoney(total)}<small>/mo</small></div>
       <div class="summary-meta">${owned.length} service${owned.length === 1 ? '' : 's'} · about ${fmtMoney(Math.round(total * 12))} a year</div>
     </div>
+    ${state.homePickerOpen ? renderHomePicker(home) : ''}
 
     ${alerts.length ? `
       <div class="card alert-card">
@@ -490,7 +541,11 @@ function renderOursTab() {
     <div class="section-title"><span>What we have</span><span class="count">${owned.length}</span></div>
     ${rows ? `<div class="svc-list">${rows}</div>` : ''}
     ${primeGroups.map(renderPrimeGroup).join('')}
-    ${owned.length ? '' : `<div class="empty"><span class="big">📺</span>Nothing marked yet.<br>Head to <b>All Services</b> and tap what the family already has.</div>`}
+    ${owned.length ? '' : `<div class="empty"><span class="big">📺</span>Nothing saved for ${esc(home.name)} home yet.<br>Head to <b>All Services</b> and tap what you pay for.</div>`}
+    ${noOwner.length ? `
+      <div class="section-title"><span>No owner set</span><span class="count">${noOwner.length}</span></div>
+      <p class="verified-note left">These don’t belong to a home yet, so they show for everyone. Tap one and set the owner.</p>
+      <div class="svc-list">${noOwner.map((e) => renderOwnedRow(e)).join('')}</div>` : ''}
     ${owned.length && undated ? `
       <p class="verified-note">${undated} service${undated === 1 ? ' has no' : 's have no'} billing date yet — add one and it shows up under “Charging soon”.</p>` : ''}
     <p class="verified-note">Prices last verified ${esc(PRICES_VERIFIED)}. Tap any service to record what we actually pay.</p>`;
@@ -778,7 +833,8 @@ function renderAdminTab() {
       ${r.photo ? `<img class="req-photo" src="${esc(r.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="member-avatar req-photo" style="background:${esc(memberColor(r.name || r.id))}">${esc(initialsFor(r.name || r.id.split('@')[0]))}</span>`}
       <span class="em">${esc(r.name || r.id)}<small>${esc(r.id)} · ${esc(fmtRequested(r.requestedAt))}</small></span>
       <span class="req-actions">
-        <button class="btn primary sm" data-action="approve-request" data-email="${esc(r.id)}" data-name="${esc(r.name || '')}">Approve</button>
+        <button class="btn primary sm" data-action="approve-request" data-email="${esc(r.id)}" data-name="${esc(r.name || '')}"
+          data-person="${esc(FAMILY.find((n) => n.toLowerCase() === String(r.name || '').trim().split(/\s+/)[0].toLowerCase()) || '')}">Approve</button>
         ${isDenied
           ? `<button class="btn ghost sm" data-action="clear-request" data-email="${esc(r.id)}">Clear</button>`
           : `<button class="btn ghost sm" data-action="deny-request" data-email="${esc(r.id)}">Deny</button>`}
@@ -800,13 +856,41 @@ function renderAdminTab() {
     <div class="card">
       ${people.map((a) => {
         const admin = isPrimaryAdmin(a.email);
+        const person = a.person || '';
         return `
-        <div class="access-row">
+        <div class="access-row person-row">
           <span class="em">${esc(a.name || a.email)}${a.name ? `<small>${esc(a.email)}</small>` : ''}</span>
+          <select class="sm-select" data-person-for="${esc(a.email)}" aria-label="Who is ${esc(a.email)}">
+            <option value="" ${person ? '' : 'selected'}>Who is this?</option>
+            ${FAMILY.map((n) => `<option value="${esc(n)}" ${n === person ? 'selected' : ''}>${esc(n)}</option>`).join('')}
+          </select>
           ${admin ? '<span class="badge admin">You</span>'
             : `<button class="icon-btn danger" data-action="remove-email" data-email="${esc(a.email)}" aria-label="Remove ${esc(a.email)}">${icon('x', 16)}</button>`}
         </div>`;
       }).join('')}
+      <p class="field-hint muted" style="font-size:0.75rem;margin:0.6rem 0 0">“Who is this?” decides which home their Ours tab shows.</p>
+    </div>
+
+    <div class="section-title"><span>Who lives where</span><span class="count">${HOUSEHOLDS.length} homes</span></div>
+    <div class="card">
+      ${FAMILY.map((n) => {
+        const h = householdOf(n);
+        return `
+        <div class="access-row">
+          <span class="em">${esc(n)}</span>
+          <select class="sm-select home-select" data-home-for="${esc(n)}" aria-label="${esc(n)}’s home">
+            ${HOUSEHOLDS.map((x) => `<option value="${esc(x.id)}" ${h && h.id === x.id ? 'selected' : ''}>${esc(x.short)}</option>`).join('')}
+          </select>
+        </div>`;
+      }).join('')}
+      <form class="add-email-form" id="add-person-form">
+        <input type="text" id="new-person" placeholder="Add someone (first name)" maxlength="30" required>
+        <select id="new-person-home" aria-label="Their home">
+          ${HOUSEHOLDS.map((x) => `<option value="${esc(x.id)}">${esc(x.short)}</option>`).join('')}
+        </select>
+        <button class="btn primary sm" type="submit">Add</button>
+      </form>
+      <p class="field-hint muted" style="font-size:0.75rem;margin:0.6rem 0 0">Moving someone changes their home everywhere — Ours, Save and Family — for the whole family.</p>
     </div>
 
     <div class="section-title"><span>Approve someone ahead of time</span></div>
@@ -867,7 +951,7 @@ function defaultDraft(svc) {
     tierId: svc.tiers[0]?.id || null,
     cycle: 'monthly',
     customPrice: null,
-    owner: '',
+    owner: viewerPerson() || viewerHome()?.short || '',
     payer: '',
     billedVia: 'direct',
     renewalDate: '',
@@ -1016,7 +1100,7 @@ function renderOwnedForm(svc, d) {
       </span>
     </button>`).join('');
 
-  const memberOpts = (sel) => ['', ...OWNER_OPTIONS].map((m) =>
+  const memberOpts = (sel) => ['', ...ownerOptions(sel)].map((m) =>
     `<option value="${esc(m)}" ${m === sel ? 'selected' : ''}>${m === '' ? '— pick —' : esc(m)}</option>`).join('');
 
   return `
@@ -1278,6 +1362,25 @@ async function deleteSheetRecord() {
 
 /* ───────────────────────────── Event wiring ───────────────────────────── */
 
+// BJ moves (or adds) someone to a home. Saves the whole home list.
+async function moveToHome(name, homeId) {
+  const target = HOUSEHOLDS.find((h) => h.id === homeId);
+  if (!target || !name) return;
+  const homes = HOUSEHOLDS.map((h) => ({
+    id: h.id,
+    members: h.id === homeId
+      ? [...h.members.filter((m) => m !== name), name]
+      : h.members.filter((m) => m !== name),
+  }));
+  try {
+    await state.store.saveHomes(homes);
+    toast(`${name} → ${homeLabel(homes.find((h) => h.id === homeId).members)}`);
+  } catch (err) {
+    console.error(err);
+    toast(err.message || 'Could not save');
+  }
+}
+
 function attachTabHandlers() {
   const search = $('#search-input');
   if (search) {
@@ -1285,6 +1388,26 @@ function attachTabHandlers() {
       state.query = search.value;
       const results = $('#all-results');
       if (results) results.innerHTML = renderAllResults();
+    });
+  }
+  document.querySelectorAll('[data-person-for]').forEach((sel) => {
+    sel.addEventListener('change', async () => {
+      try { await state.store.setPerson(sel.dataset.personFor, sel.value); toast('Saved'); }
+      catch (err) { console.error(err); toast(err.message || 'Could not save'); }
+    });
+  });
+  document.querySelectorAll('[data-home-for]').forEach((sel) => {
+    sel.addEventListener('change', () => moveToHome(sel.dataset.homeFor, sel.value));
+  });
+  const personForm = $('#add-person-form');
+  if (personForm) {
+    personForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const raw = ($('#new-person')?.value || '').trim().replace(/\s+/g, ' ');
+      const name = raw.charAt(0).toUpperCase() + raw.slice(1);
+      if (!name) return;
+      if (FAMILY.some((n) => n.toLowerCase() === name.toLowerCase())) { toast(`${name} is already in the family`); return; }
+      moveToHome(name, $('#new-person-home')?.value);
     });
   }
   const form = $('#add-email-form');
@@ -1438,9 +1561,21 @@ document.addEventListener('click', async (e) => {
       deleteSheetRecord();
       break;
 
+    case 'set-home':
+      state.homeChoice = btn.dataset.home;
+      state.homePickerOpen = false;
+      try { localStorage.setItem(HOME_KEY, state.homeChoice); } catch {}
+      render();
+      break;
+
+    case 'toggle-home-picker':
+      state.homePickerOpen = !state.homePickerOpen;
+      render();
+      break;
+
     case 'approve-request': {
       btn.disabled = true;
-      try { await state.store.approveRequest(btn.dataset.email, btn.dataset.name); toast(`${btn.dataset.name || btn.dataset.email} can get in now`); }
+      try { await state.store.approveRequest(btn.dataset.email, btn.dataset.name, btn.dataset.person); toast(`${btn.dataset.name || btn.dataset.email} can get in now`); }
       catch (err) { console.error(err); toast(err.message || 'Could not approve'); btn.disabled = false; }
       break;
     }
@@ -1528,11 +1663,16 @@ async function main() {
   state.demo = params.get('demo') === '1';
   // ?demo=1&admin=1 shows the Admin tab with sample people (sample data only).
   state.adminPreview = state.demo && params.get('admin') === '1';
+  try { state.homeChoice = localStorage.getItem(HOME_KEY); } catch {}
   // ?preview=1 (and ?demo=1) stay in the local sandbox: no sign-in, no reads or
   // writes against the family's Firestore data. Handy for a demo or a poke-around.
   const preview = state.demo || params.get('preview') === '1';
   state.store = await createStore({
     onAuth(user) { state.user = user; },
+    onMe(entry) { state.me = entry || null; },
+    onHomes(saved) {
+      if (applyHomes(saved) && !state.sheetId) render();
+    },
     onAccess(access) {
       state.access = access;
       render();

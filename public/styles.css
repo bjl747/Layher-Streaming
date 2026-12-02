@@ -668,3 +668,11 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: 0.6; cursor: po
 .req-row .em { word-break: normal; overflow-wrap: anywhere; }
 .req-actions { display: flex; gap: 0.5rem; flex: 1 0 100%; justify-content: flex-end; }
 .req-actions .btn { width: auto; }
+
+/* Whose home */
+.home-label { display: flex; align-items: baseline; gap: 0.6rem; }
+.home-label .link-btn { font-size: 0.72rem; text-transform: none; letter-spacing: 0; }
+.home-picker-btns { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.home-picker-btns .btn { width: auto; }
+.sm-select { width: auto; max-width: 9.5rem; padding: 0.35rem 0.5rem; font-size: 0.8rem; flex: none; }
+.sm-select.home-select { max-width: 65%; }

@@ -149,3 +149,16 @@ test('stream rules: per plan, through Prime, and honest when unconfirmed', async
   assert.match(streamRule(svc('amc-plus'), { tierId: 'ad-free' }).text, /^Not confirmed by AMC\+/);
   assert.equal(streamRule(svc('tubi'), { tierId: 'free' }), null, 'unknown services say nothing');
 });
+
+test('homes are labeled by who lives there, and BJ’s moves apply everywhere', async () => {
+  const D = await import('../public/data.js');
+  const before = D.HOUSEHOLDS.map((h) => ({ id: h.id, members: [...h.members] }));
+  assert.equal(D.HOUSEHOLDS.find((h) => h.id === 'jerry-patty').name, 'Jerry, Patty & Amanda’s');
+  D.applyHomes({ homes: [{ id: 'jerry-patty', members: ['Jerry', 'Patty'] }, { id: 'bj-tabitha', members: ['BJ', 'Tabitha', 'Amanda'] }] });
+  assert.equal(householdOf('Amanda').id, 'bj-tabitha');
+  assert.equal(D.HOUSEHOLDS.find((h) => h.id === 'bj-tabitha').short, 'BJ, Tabitha & Amanda');
+  assert.ok(D.FAMILY.includes('Amanda'));
+  assert.equal(D.applyHomes({ nonsense: true }), false, 'a bad save changes nothing');
+  D.applyHomes({ homes: before });
+  assert.equal(householdOf('Amanda').id, 'jerry-patty');
+});

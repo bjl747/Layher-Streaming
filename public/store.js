@@ -27,7 +27,7 @@ export async function createStore(handlers, { preview = false } = {}) {
 
 /* ───────────────────────── localStorage backend ───────────────────────── */
 
-function createLocalStore({ onAuth, onAccess, onSubs, onAllowlist, onRequests }, warning) {
+function createLocalStore({ onAuth, onAccess, onSubs, onAllowlist, onRequests, onHomes }, warning) {
   const read = () => {
     try { return JSON.parse(localStorage.getItem(LS_KEY)) || {}; }
     catch { return {}; }
@@ -45,6 +45,10 @@ function createLocalStore({ onAuth, onAccess, onSubs, onAllowlist, onRequests },
     onSubs(subs);
     onAllowlist([]);
     if (onRequests) onRequests([]);
+    try {
+      const homes = JSON.parse(localStorage.getItem('layher-streaming/homes'));
+      if (homes && onHomes) onHomes(homes);
+    } catch {}
   });
 
   // Keep multiple open tabs in sync.
@@ -73,6 +77,12 @@ function createLocalStore({ onAuth, onAccess, onSubs, onAllowlist, onRequests },
     async addFamilyEmail() { throw new Error('Family access works once Firebase is set up.'); },
     async removeFamilyEmail() { throw new Error('Family access works once Firebase is set up.'); },
     async approveRequest() { throw new Error('Family access works once Firebase is set up.'); },
+    async setPerson() { throw new Error('Family access works once Firebase is set up.'); },
+    // Preview mode keeps BJ's home edits on this device only.
+    async saveHomes(homes) {
+      try { localStorage.setItem('layher-streaming/homes', JSON.stringify({ homes })); } catch {}
+      if (onHomes) onHomes({ homes });
+    },
     async denyRequest() { throw new Error('Family access works once Firebase is set up.'); },
     async clearRequest() { throw new Error('Family access works once Firebase is set up.'); },
   };
@@ -99,7 +109,7 @@ function explainAuthError(err) {
 
 /* ─────────────────────────── Firebase backend ─────────────────────────── */
 
-async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowlist, onRequests, onRequestStatus }) {
+async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowlist, onRequests, onRequestStatus, onMe, onHomes }) {
   const [{ initializeApp }, authMod, fsMod] = await Promise.all([
     import(`${SDK}/firebase-app.js`),
     import(`${SDK}/firebase-auth.js`),
@@ -124,10 +134,11 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
   let unsubAllow = null;
   let unsubRequests = null;
   let unsubMine = null;    // a waiting person's own allowlist entry + request
+  let unsubHomes = null;   // who lives in which home (BJ edits it)
 
   const stopWatches = () => {
-    for (const u of [unsubSubs, unsubAllow, unsubRequests, unsubMine]) if (u) u();
-    unsubSubs = unsubAllow = unsubRequests = unsubMine = null;
+    for (const u of [unsubSubs, unsubAllow, unsubRequests, unsubMine, unsubHomes]) if (u) u();
+    unsubSubs = unsubAllow = unsubRequests = unsubMine = unsubHomes = null;
   };
 
   const startWatches = () => {
@@ -143,6 +154,11 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
         console.error('subscriptions watch failed', err);
         onAccess(err.code === 'permission-denied' ? 'pending' : 'error');
       }
+    );
+    unsubHomes = onSnapshot(
+      doc(db, 'settings', 'homes'),
+      (snap) => { if (onHomes) onHomes(snap.exists() ? snap.data() : null); },
+      (err) => console.warn('homes watch failed', err)
     );
     // Only BJ can see who's approved and who's asking.
     if (!isPrimaryAdmin(auth.currentUser && auth.currentUser.email)) return;
@@ -207,6 +223,7 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
     try {
       await setDoc(doc(db, 'allowlist', email), {
         name: (user && user.displayName) || 'BJ',
+        person: 'BJ',
         role: 'admin',
         addedBy: 'bootstrap',
         addedAt: serverTimestamp(),
@@ -225,11 +242,13 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
       if (!email) { onAccess('pending'); return; }
       const snap = await getDoc(doc(db, 'allowlist', email));
       if (snap.exists()) {
+        if (onMe) onMe(snap.data());   // who BJ says this is (drives the Ours tab)
         onAccess('ok');
         startWatches();
         return;
       }
       if (isPrimaryAdmin(email) && await bootstrapAdmin(email, user)) {
+        if (onMe) onMe({ person: 'BJ' });
         onAccess('ok');
         startWatches();
         return;
@@ -296,7 +315,7 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
       await deleteDoc(doc(db, 'subscriptions', id));
     },
     // Approve someone ahead of time (they sign in and go straight in).
-    async addFamilyEmail(email, name) {
+    async addFamilyEmail(email, name, person = '') {
       const id = normalizeEmail(email);
       if (!id || !id.includes('@')) throw new Error('That does not look like an email address.');
       if (!isPrimaryAdmin(auth.currentUser && auth.currentUser.email)) {
@@ -304,13 +323,32 @@ async function createFirebaseStore(config, { onAuth, onAccess, onSubs, onAllowli
       }
       await setDoc(doc(db, 'allowlist', id), {
         name: name || '',
+        person: person || '',
         addedBy: auth.currentUser.email,
         addedAt: serverTimestamp(),
       });
       await deleteDoc(doc(db, 'accessRequests', id)).catch(() => {});
     },
-    async approveRequest(email, name) {
-      await this.addFamilyEmail(email, name);
+    async approveRequest(email, name, person) {
+      await this.addFamilyEmail(email, name, person);
+    },
+    // Who lives in which home — BJ edits it in the Admin tab.
+    async saveHomes(homes) {
+      if (!isPrimaryAdmin(auth.currentUser && auth.currentUser.email)) {
+        throw new Error('Only BJ can change the homes.');
+      }
+      await setDoc(doc(db, 'settings', 'homes'), {
+        homes: homes.map((h) => ({ id: h.id, members: h.members })),
+        updatedAt: serverTimestamp(),
+        updatedBy: auth.currentUser.email,
+      });
+    },
+    // Which family member an approved login belongs to — BJ sets it.
+    async setPerson(email, person) {
+      if (!isPrimaryAdmin(auth.currentUser && auth.currentUser.email)) {
+        throw new Error('Only BJ can change this.');
+      }
+      await setDoc(doc(db, 'allowlist', normalizeEmail(email)), { person: person || '' }, { merge: true });
     },
     async denyRequest(email) {
       if (!isPrimaryAdmin(auth.currentUser && auth.currentUser.email)) {

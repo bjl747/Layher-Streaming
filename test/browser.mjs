@@ -50,6 +50,10 @@ ok('save keeps login', saved?.login?.user === 'nicki@example.com');
 // ── 2. Home tab reflects the new sub ──
 await page.click('[data-action="tab"][data-tab="ours"]');
 await page.waitForTimeout(300);
+ok('with no home known, Ours asks which home is yours', (await page.textContent('#tab-content')).includes('Which home is yours?'));
+await page.click('[data-action="set-home"][data-home="danny-nicki"]');
+await page.waitForTimeout(300);
+ok('Ours is labeled with the chosen home', (await page.textContent('.summary-label')).includes('Danny & Nicki’s streaming'));
 const chargeNames = await page.$$eval('.charge-list .ch-main b', (els) => els.map((e) => e.textContent));
 ok('renewal shows under Charging soon', chargeNames.includes('Hulu'), chargeNames.join(','));
 
@@ -97,6 +101,16 @@ await page.click('[data-action="tab"][data-tab="ours"]');
 await page.waitForTimeout(300);
 const oursText = await page.textContent('#tab-content');
 ok('home tab never says who pays', !/\bpays\b|who pays/i.test(oursText), (oursText.match(/.{0,20}\bpays\b.{0,20}/) || [''])[0]);
+const oursRows = await page.$$eval('#tab-content .svc-row', (els) => els.map((e) => e.querySelector('.svc-sub')?.textContent || ''));
+ok('Ours shows only BJ & Tabitha’s accounts', oursRows.length > 0 && oursRows.every((t) => /BJ’s|Tabitha’s/.test(t) || t === ''), oursRows.join(' | '));
+ok('Ours does not show other homes’ accounts', !/Danny’s|Matt’s|Patty’s|Jerry/.test(oursText));
+await page.click('[data-action="toggle-home-picker"]');
+await page.click('[data-action="set-home"][data-home="matt-payton"]');
+await page.waitForTimeout(300);
+const mattText = await page.textContent('#tab-content');
+ok('switching homes shows that home instead', mattText.includes('Matt & Payton’s streaming') && mattText.includes('YouTube TV') && !mattText.includes('Prime Video'));
+await page.evaluate(() => localStorage.removeItem('layher-streaming/home'));
+await page.goto(`${BASE}/?demo=1`, { waitUntil: 'networkidle' });
 ok('home tab links to the Save tab', (await page.$('.save-teaser')) !== null);
 
 // ── 7. Save tab finds the demo's doubles ──
@@ -125,7 +139,7 @@ await page.waitForTimeout(300);
 const cards = await page.$$eval('.member-card', (els) => els.length);
 ok('family tab lists the 4 homes', cards === 4, 'cards=' + cards);
 const famText = await page.textContent('#tab-content');
-ok('Amanda is in Jerry & Patty’s home', /Jerry & Patty’s[\s\S]*Amanda/.test(famText));
+ok('Mom & Dad’s home is labeled with Amanda in it', famText.includes('Jerry, Patty & Amanda’s'));
 ok('settle-up is gone', (await page.$('.settle-row')) === null && !famText.includes('Settle up'));
 ok('family tab no longer manages who gets in', !famText.includes('Who can open') && (await page.$('#add-email-form')) === null);
 
@@ -136,10 +150,20 @@ const adminText = (await page.textContent('#tab-content')).replace(/\s+/g, ' ');
 ok('admin tab lists people waiting, with approve and deny', /Waiting for you ?1.*Cousin Eddie.*Approve.*Deny/.test(adminText), adminText.slice(0, 120));
 ok('admin tab shows who can open the app', /Who can open the app ?2.*BJ.*You/.test(adminText));
 ok('admin tab badge counts who is waiting', (await page.textContent('[data-tab="admin"] .nav-dot')) === '1');
+ok('each approved login can be matched to a person', (await page.$$('[data-person-for]')).length === 2);
+await page.selectOption('[data-home-for="Amanda"]', 'bj-tabitha');
+await page.waitForTimeout(400);
+const movedText = (await page.textContent('#tab-content')).replace(/\s+/g, ' ');
+ok('BJ can move someone to another home, and labels follow', movedText.includes('BJ, Tabitha & Amanda') && movedText.includes('Jerry & Patty'));
+await page.fill('#new-person', 'baby');
+await page.selectOption('#new-person-home', 'matt-payton');
+await page.click('#add-person-form button[type="submit"]');
+await page.waitForTimeout(400);
+ok('BJ can add someone to a home', (await page.textContent('#tab-content')).includes('Matt, Payton & Baby'));
 
 // ── 9. A second home's account of the same service ──
 await page.goto(`${BASE}/?preview=1`, { waitUntil: 'domcontentloaded' });
-await page.evaluate(() => localStorage.clear());
+await page.evaluate(() => { localStorage.clear(); localStorage.setItem('layher-streaming/home', 'bj-tabitha'); });
 await page.goto(`${BASE}/?preview=1&svc=netflix`, { waitUntil: 'networkidle' });
 await page.waitForSelector('#f-owned');
 await page.click('#f-owned');
@@ -157,7 +181,11 @@ await page.waitForTimeout(500);
 const keys = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('layher-streaming/subscriptions')) || {}));
 ok('second account saves under its own id', keys.includes('netflix') && keys.some((k) => k.startsWith('netflix~')), keys.join(','));
 const rows = await page.$$eval('.svc-row .nm', (els) => els.map((e) => e.textContent).filter((t) => t === 'Netflix'));
-ok('both Netflix accounts listed on the home tab', rows.length === 2, 'rows=' + rows.length);
+ok('Ours lists only this home’s Netflix', rows.length === 1, 'rows=' + rows.length);
+await page.click('[data-action="tab"][data-tab="family"]');
+await page.waitForTimeout(300);
+const fam = (await page.textContent('#tab-content')).replace(/\s+/g, ' ');
+ok('Family tab shows the other home’s Netflix', /Danny & Nicki’s.*Netflix/.test(fam));
 
 console.log(errors.length ? '\nJS ERRORS:\n' + errors.join('\n') : '\nNo JS errors.');
 await browser.close();

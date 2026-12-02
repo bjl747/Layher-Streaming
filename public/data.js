@@ -9,27 +9,53 @@
 
 export const PRICES_VERIFIED = 'December 1, 2026';
 
-export const FAMILY = [
-  'Jerry', 'Patty', 'BJ', 'Tabitha', 'Danny', 'Nicki', 'Amanda', 'Matt', 'Payton',
-];
-
-// Couples, offered as one "Account owner" choice (e.g. "BJ & Tabitha").
-export const COUPLES = [
-  ['Jerry', 'Patty'],
-  ['BJ', 'Tabitha'],
-  ['Danny', 'Nicki'],
-  ['Matt', 'Payton'],
-];
-
 // Who lives under which roof. Sharing limits (Netflix, YouTube TV locals,
 // Prime's stream cap) are about homes, not people, so the Save tab works in
-// households. Amanda lives at Jerry & Patty's.
+// households. These are the starting point: BJ can move people between homes
+// and add people in the Admin tab, which saves to Firestore (settings/homes)
+// and is applied here with applyHomes(). Home ids never change — imported
+// accounts and second-account ids use them.
 export const HOUSEHOLDS = [
-  { id: 'jerry-patty', short: 'Jerry & Patty', name: 'Jerry & Patty’s', members: ['Jerry', 'Patty', 'Amanda'] },
-  { id: 'bj-tabitha', short: 'BJ & Tabitha', name: 'BJ & Tabitha’s', members: ['BJ', 'Tabitha'] },
-  { id: 'danny-nicki', short: 'Danny & Nicki', name: 'Danny & Nicki’s', members: ['Danny', 'Nicki'] },
-  { id: 'matt-payton', short: 'Matt & Payton', name: 'Matt & Payton’s', members: ['Matt', 'Payton'] },
+  { id: 'jerry-patty', members: ['Jerry', 'Patty', 'Amanda'] },
+  { id: 'bj-tabitha', members: ['BJ', 'Tabitha'] },
+  { id: 'danny-nicki', members: ['Danny', 'Nicki'] },
+  { id: 'matt-payton', members: ['Matt', 'Payton'] },
 ];
+
+// Everyone in the family, in home order.
+export const FAMILY = [];
+
+// "Jerry, Patty & Amanda" — a home is labeled by who lives there.
+export const homeLabel = (members) => {
+  if (!members.length) return 'Empty home';
+  if (members.length === 1) return members[0];
+  return `${members.slice(0, -1).join(', ')} & ${members[members.length - 1]}`;
+};
+
+function relabelHomes() {
+  for (const h of HOUSEHOLDS) {
+    h.short = homeLabel(h.members);
+    h.name = `${h.short}’s`;
+  }
+  FAMILY.splice(0, FAMILY.length, ...new Set(HOUSEHOLDS.flatMap((h) => h.members)));
+}
+relabelHomes();
+
+// Apply BJ's saved homes ({ homes: [{ id, members }] }). Unknown ids are
+// ignored; a malformed save leaves the defaults alone. Updates the shared
+// arrays in place so every module sees the change.
+export function applyHomes(saved) {
+  const list = saved && Array.isArray(saved.homes) ? saved.homes : null;
+  if (!list) return false;
+  for (const h of HOUSEHOLDS) {
+    const s = list.find((x) => x && x.id === h.id);
+    if (s && Array.isArray(s.members)) {
+      h.members = s.members.map((m) => String(m || '').trim()).filter(Boolean).slice(0, 20);
+    }
+  }
+  relabelHomes();
+  return true;
+}
 
 export const CATEGORIES = [
   { id: 'major', name: 'The Big Ones' },

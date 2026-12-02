@@ -81,6 +81,13 @@ service cloud.firestore {
       allow read, write: if isFamily();
     }
 
+    // App settings everyone uses but only BJ changes — e.g. settings/homes,
+    // who lives in which home.
+    match /settings/{name} {
+      allow read: if isFamily();
+      allow write: if isPrimaryAdmin();
+    }
+
     // Everything else: locked.
     match /{document=**} {
       allow read, write: if false;
