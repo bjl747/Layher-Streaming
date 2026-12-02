@@ -696,3 +696,10 @@ input[type="date"]::-webkit-calendar-picker-indicator { opacity: 0.6; cursor: po
 .save-line b small { font-size: 0.85rem; font-weight: 600; }
 .save-line .save-year { flex-basis: 100%; font-size: 0.8rem; font-weight: 500; color: var(--text-soft); }
 .save-line.clear { color: var(--text-soft); }
+
+/* How to watch a Prime channel */
+.watch-steps { margin: 0.4rem 0 0.2rem; padding-left: 1.2rem; font-size: 0.85rem; color: var(--text); }
+.watch-steps li { margin: 0.15rem 0; }
+.amazon-login { margin-top: 0.55rem; padding: 0.55rem 0.7rem; border-radius: var(--radius-sm); background: color-mix(in srgb, #ff9900 9%, var(--surface)); border: 1px solid color-mix(in srgb, #ff9900 35%, transparent); }
+.al-head { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: #ff9900; margin-bottom: 0.2rem; }
+.amazon-login .link-btn { margin-top: 0.3rem; font-size: 0.8rem; }

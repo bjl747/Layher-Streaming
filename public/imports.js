@@ -150,6 +150,17 @@ const IMPORTS = [
     },
     common: { owned: true, cycle: 'annual', customPrice: null, owner: 'Patty', billedVia: 'direct' },
   },
+  {
+    tag: 'bj-prime-2026-12',
+    until: '2027-01-31',
+    // BJ's own Amazon Prime — the channels from the Dec 2026 statement ride on
+    // it, so its login is the one those channels use. Plan not given.
+    services: {
+      'prime-video': { tierId: 'prime-annual',
+        notes: 'BJ’s Amazon login — HBO Max, Paramount+, Apple TV and PBS KIDS are watched through it. Annual ($139) or monthly? Not confirmed.' },
+    },
+    common: { owned: true, cycle: 'annual', customPrice: null, owner: 'BJ', billedVia: 'direct' },
+  },
 ];
 
 const BLANK = {

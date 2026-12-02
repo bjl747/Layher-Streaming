@@ -214,6 +214,26 @@ await page.click('.logins-card [data-action="reveal-login"]');
 await page.waitForTimeout(200);
 ok('tapping the eye shows that password', (await page.textContent('.logins-card')).includes('bj-secret'));
 
+// ── 11. A Prime channel explains how to watch it and shows the Amazon login ──
+await page.goto(`${BASE}/?preview=1`, { waitUntil: 'networkidle' });
+await page.evaluate(async () => {
+  const I = await import('/imports.js');
+  const saved = {};
+  await I.applyImports({ async saveSubscription(id, r) { saved[id] = r; } }, {}, '2026-12-02');
+  const bjPrime = Object.keys(saved).find((k) => k.startsWith('prime-video') && saved[k].owner === 'BJ');
+  saved[bjPrime].login = { user: 'bj-amazon@example.com', pass: 'amz-secret', pin: '' };
+  localStorage.clear();
+  localStorage.setItem('layher-streaming/subscriptions', JSON.stringify(saved));
+  localStorage.setItem('layher-streaming/home', 'bj-tabitha');
+});
+await page.goto(`${BASE}/?preview=1&svc=apple-tv`, { waitUntil: 'networkidle' });
+await page.waitForSelector('.logins-card');
+const chan = (await page.textContent('.logins-card')).replace(/\s+/g, ' ');
+ok('Prime channel says to use the Prime Video app, not its own', chan.includes('Open the Prime Video app — not the Apple TV app'), chan.slice(0, 200));
+ok('…warns against signing up again in the other app', chan.includes('starts a second, separate subscription'));
+ok('…and shows BJ’s Amazon login instead of a separate one', chan.includes('bj-amazon@example.com') && !chan.includes('amz-secret'));
+ok('the Prime channel’s own form asks for no username or password', (await page.$('#f-login-user')) === null && (await page.$('#f-login-pass')) === null);
+
 console.log(errors.length ? '\nJS ERRORS:\n' + errors.join('\n') : '\nNo JS errors.');
 await browser.close();
 if (failures || errors.length) {

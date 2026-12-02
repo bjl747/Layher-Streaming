@@ -1007,7 +1007,7 @@ function defaultDraft(svc) {
 
 // id is a record id ("netflix", "netflix~lq3x9a"). A record id that isn't
 // saved yet opens a blank sheet for that service.
-function openSheet(id, { owned = false } = {}) {
+function openSheet(id, { owned = false, owner = null } = {}) {
   const svc = svcById(serviceIdOf(id));
   if (!svc) return;
   state.sheetId = id;
@@ -1019,7 +1019,7 @@ function openSheet(id, { owned = false } = {}) {
         login: { user: '', pass: '', pin: '', ...(existing.login || {}) },
         watchers: Array.isArray(existing.watchers) ? [...existing.watchers] : [],
       }
-    : { ...defaultDraft(svc), owned };
+    : { ...defaultDraft(svc), owned, ...(owner != null ? { owner } : {}) };
   state.showPass = false;
   renderSheet();
   requestAnimationFrame(() => document.body.classList.add('sheet-open'));
@@ -1120,7 +1120,7 @@ function renderSheet() {
 // Everyone's logins for a service, so anyone in the family can sign in.
 // Channels bought through Prime don't have their own login — they point to
 // that home's Prime Video login instead.
-function loginLines(rid, sub) {
+function loginLines(rid, sub, { notes = true } = {}) {
   const L = sub.login || {};
   const shown = state.revealed.has(rid);
   const line = (label, field, value, secret = false) => !value ? '' : `
@@ -1139,15 +1139,42 @@ function loginLines(rid, sub) {
   ].join('');
   const extra = [
     sub.twofa ? `<p class="ll-note">2-step codes: ${esc(sub.twofa)}</p>` : '',
-    sub.notes ? `<p class="ll-note">${esc(sub.notes)}</p>` : '',
+    notes && sub.notes ? `<p class="ll-note">${esc(sub.notes)}</p>` : '',
   ].join('');
   return (lines || '<p class="ll-note muted-line">No login saved yet — tap Edit to add it.</p>') + extra;
+}
+
+// The Prime Video membership a channel rides on: same owner, else same home.
+function primeFor(sub) {
+  const primes = ownedEntries().filter((e) => e.svc.id === 'prime-video');
+  const home = householdOf(sub.owner);
+  return primes.find((p) => p.sub.owner === sub.owner)
+    || primes.find((p) => home && householdOf(p.sub.owner)?.id === home.id)
+    || null;
+}
+
+// How to watch a service bought as a Prime Video Channel. People tend to open
+// the service's own app and sign up again — this says where it really lives.
+function primeWatchSteps(svc, sub) {
+  const whose = sub.owner ? `${sub.owner}’s` : 'the family';
+  return `
+    <ol class="watch-steps">
+      <li>Open the <b>Prime Video</b> app — not the ${esc(svc.name)} app.</li>
+      <li>Sign in with ${esc(whose)} Amazon login (below).</li>
+      <li>Search for the show, or find ${esc(svc.name)} under Subscriptions.</li>
+    </ol>
+    <p class="ll-note">Don’t sign up inside the ${esc(svc.name)} app — that starts a second, separate subscription.</p>`;
+}
+
+// Button that opens (or starts) the Prime Video entry for this channel's owner.
+function primeLoginButton(sub, prime) {
+  if (prime) return `<button class="link-btn" data-action="open" data-id="${esc(prime.rid)}">Edit the Amazon login</button>`;
+  return `<button class="link-btn" data-action="add-prime" data-owner="${esc(sub.owner || '')}">Add ${esc(sub.owner ? `${sub.owner}’s` : 'the')} Amazon login</button>`;
 }
 
 function renderLoginsCard(svc, currentRid) {
   const accounts = recordsFor(svc.id).filter((e) => e.sub.owned);
   if (!accounts.length) return '';
-  const primes = ownedEntries().filter((e) => e.svc.id === 'prime-video');
   const blocks = accounts.map((e) => {
     const home = householdOf(e.sub.owner);
     const head = `
@@ -1157,11 +1184,15 @@ function renderLoginsCard(svc, currentRid) {
           : `<button class="link-btn" data-action="open" data-id="${esc(e.rid)}">Edit</button>`}
       </div>`;
     if (e.sub.billedVia === 'prime-channel') {
-      const prime = primes.find((p) => p.sub.owner === e.sub.owner)
-        || primes.find((p) => home && householdOf(p.sub.owner)?.id === home.id);
+      const prime = primeFor(e.sub);
       return `<div class="login-acct">${head}
-        <p class="ll-note">On ${esc(e.sub.owner ? `${e.sub.owner}’s` : 'the family')} Prime: open the Prime Video app signed in with that Amazon login.</p>
-        ${prime ? loginLines(prime.rid, prime.sub) : '<p class="ll-note muted-line">That Amazon login isn’t saved yet — add it under Prime Video.</p>'}
+        <p class="ll-note"><b>Part of ${esc(e.sub.owner ? `${e.sub.owner}’s` : 'the family')} Amazon Prime</b> — there’s no separate ${esc(svc.name)} login.</p>
+        ${primeWatchSteps(svc, e.sub)}
+        <div class="amazon-login">
+          <div class="al-head">Amazon login${prime && prime.sub.owner ? ` · ${esc(prime.sub.owner)}` : ''}</div>
+          ${prime ? loginLines(prime.rid, prime.sub, { notes: false }).replace('No login saved yet — tap Edit to add it.', 'Not saved yet.') : '<p class="ll-note muted-line">Not saved yet.</p>'}
+          ${primeLoginButton(e.sub, prime)}
+        </div>
       </div>`;
     }
     return `<div class="login-acct">${head}${loginLines(e.rid, e.sub)}</div>`;
@@ -1271,6 +1302,16 @@ function renderOwnedForm(svc, d) {
         </div>` : ''}
     </div>
 
+    ${d.billedVia === 'prime-channel' ? `
+    <div class="card">
+      <div class="section-title mt-0" style="margin:0 0 0.2rem">Login info</div>
+      <p class="ll-note" style="margin-top:0.3rem">No separate login — this is part of ${esc(d.owner ? `${d.owner}’s` : 'the family')} Amazon Prime.
+        The Amazon login is kept once, on Prime Video. ${primeLoginButton(d, primeFor(d))}</p>
+      <div class="field">
+        <label>Notes</label>
+        <textarea id="f-notes" placeholder="Which profile to use, quirks, etc.">${esc(d.notes)}</textarea>
+      </div>
+    </div>` : `
     <div class="card">
       <div class="section-title mt-0" style="margin:0 0 0.2rem">Login info</div>
       <div class="field">
@@ -1306,7 +1347,7 @@ function renderOwnedForm(svc, d) {
         <label>Notes</label>
         <textarea id="f-notes" placeholder="Which profile to use, quirks, etc.">${esc(d.notes)}</textarea>
       </div>
-    </div>`;
+    </div>`}`;
 }
 
 function renderCatalogInfo(svc) {
@@ -1536,6 +1577,13 @@ function attachTabHandlers() {
 }
 
 function attachSheetHandlers(svc) {
+  const billed = $('#f-billed');
+  if (billed) {
+    billed.addEventListener('change', () => {
+      captureSheetInputs();
+      renderSheet();
+    });
+  }
   const rotating = $('#f-rotating');
   if (rotating) {
     rotating.addEventListener('change', () => {
@@ -1600,6 +1648,14 @@ document.addEventListener('click', async (e) => {
     case 'open':
       openSheet(btn.dataset.id);
       break;
+
+    case 'add-prime': {
+      // Start the Prime Video entry for whoever's Prime this channel is on.
+      const taken = state.subs['prime-video'];
+      const id = taken && taken.owned ? newRecordId('prime-video') : 'prime-video';
+      openSheet(id, { owned: true, owner: btn.dataset.owner || '' });
+      break;
+    }
 
     case 'add-account':
       openSheet(newRecordId(btn.dataset.svc), { owned: true });
