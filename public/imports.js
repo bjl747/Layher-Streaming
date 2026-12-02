@@ -117,6 +117,39 @@ const IMPORTS = [
       billedVia: 'direct',
     },
   },
+  {
+    tag: 'walmart-danny-2026-12',
+    until: '2027-01-31',
+    // Danny, BJ and Mom (Patty) each have Walmart+ — BJ, Dec 1 2026.
+    // Annual vs monthly and which free streaming pick weren't given.
+    services: {
+      'walmart-plus': { tierId: 'member', perk: '',
+        notes: 'Annual ($98) or monthly ($12.95)? And which free pick — Peacock or Paramount+? Not confirmed.' },
+    },
+    common: { owned: true, cycle: 'annual', customPrice: null, owner: 'Danny', billedVia: 'direct' },
+  },
+  {
+    tag: 'walmart-bj-2026-12',
+    until: '2027-01-31',
+    // Danny, BJ and Mom (Patty) each have Walmart+ — BJ, Dec 1 2026.
+    // Annual vs monthly and which free streaming pick weren't given.
+    services: {
+      'walmart-plus': { tierId: 'member', perk: '',
+        notes: 'Annual ($98) or monthly ($12.95)? And which free pick — Peacock or Paramount+? Not confirmed.' },
+    },
+    common: { owned: true, cycle: 'annual', customPrice: null, owner: 'BJ', billedVia: 'direct' },
+  },
+  {
+    tag: 'walmart-patty-2026-12',
+    until: '2027-01-31',
+    // Danny, BJ and Mom (Patty) each have Walmart+ — BJ, Dec 1 2026.
+    // Annual vs monthly and which free streaming pick weren't given.
+    services: {
+      'walmart-plus': { tierId: 'member', perk: '',
+        notes: 'Annual ($98) or monthly ($12.95)? And which free pick — Peacock or Paramount+? Not confirmed.' },
+    },
+    common: { owned: true, cycle: 'annual', customPrice: null, owner: 'Patty', billedVia: 'direct' },
+  },
 ];
 
 const BLANK = {

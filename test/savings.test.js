@@ -162,3 +162,32 @@ test('homes are labeled by who lives there, and BJ’s moves apply everywhere', 
   D.applyHomes({ homes: before });
   assert.equal(householdOf('Amanda').id, 'jerry-patty');
 });
+
+test('Walmart+: a set pick covers paid accounts; unset picks are offered, exact matches first', () => {
+  const picked = findSavings([
+    acct('walmart-plus', { tierId: 'member', owner: 'Danny', cycle: 'annual', perk: 'peacock' }),
+    acct('peacock', { tierId: 'premium', owner: 'Matt & Payton' }),
+  ]);
+  const p = picked.doubles.find((d) => d.kind === 'perk');
+  assert.equal(p.picked, true);
+  assert.equal(p.save, 12.99);
+  assert.equal(p.stepDown.length, 0);
+
+  const unset = findSavings([
+    acct('walmart-plus', { tierId: 'member', owner: 'Patty', cycle: 'annual', perk: '' }),
+    acct('paramount-plus', { tierId: 'premium', owner: 'BJ', billedVia: 'prime-channel' }),
+    acct('peacock', { tierId: 'premium', owner: 'Matt & Payton' }),
+  ]);
+  const offers = unset.doubles.filter((d) => d.kind === 'perk');
+  assert.equal(offers.length, 1, 'one membership, one pick');
+  assert.equal(offers[0].svc.id, 'peacock', 'exact match beats a step down');
+
+  const two = findSavings([
+    acct('walmart-plus', { tierId: 'member', owner: 'Patty', cycle: 'annual' }),
+    acct('walmart-plus~bj-tabitha', { tierId: 'member', owner: 'BJ', cycle: 'annual' }),
+    acct('paramount-plus', { tierId: 'premium', owner: 'BJ', billedVia: 'prime-channel' }),
+  ]);
+  const para = two.doubles.find((d) => d.kind === 'perk');
+  assert.equal(para.stepDown.length, 1, 'Premium → Essential is flagged as a step down');
+  assert.ok(!two.doubles.some((d) => d.kind === 'same'), 'Walmart+ itself is never a double');
+});

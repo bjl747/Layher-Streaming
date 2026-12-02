@@ -64,6 +64,7 @@ export const CATEGORIES = [
   { id: 'sports', name: 'Sports' },
   { id: 'anime', name: 'Anime & International' },
   { id: 'specialty', name: 'Specialty' },
+  { id: 'perks', name: 'Memberships That Include Streaming' },
   { id: 'free', name: 'Free with Ads' },
 ];
 
@@ -622,6 +623,32 @@ export const SERVICES = [
     notes: '',
   },
 
+  /* ─────────────────── Memberships that include streaming ─────────────────── */
+
+  {
+    // Walmart's own pages (Dec 2026): $98/yr; each membership picks one
+    // ad-supported service — Peacock Premium or Paramount+ Essential — and can
+    // switch every 90 days. The monthly price isn't on walmart.com/plus; $12.95
+    // is from guides (it matches the half-price $6.47 assistance rate).
+    id: 'walmart-plus', name: 'Walmart+', category: 'perks',
+    color: '#0071DC', logo: null,
+    blurb: 'Comes with Peacock Premium or Paramount+ Essential',
+    tiers: [{ id: 'member', name: 'Walmart+', monthly: 12.95, annual: 98, notes: 'Free delivery ($35 min) & gas savings · plus one streaming pick' }],
+    addOns: [{ name: 'Walmart+ & Sam’s Club Plus', monthly: null, notes: 'Both memberships for $120/yr (Oct 2026)' }],
+    primeChannel: null,
+    // The free streaming pick. covers = plans of that service the pick fully
+    // replaces (it's the ad-supported plan, so anything above it is a step down).
+    perks: {
+      label: 'Free streaming pick',
+      choices: [
+        { id: 'peacock', label: 'Peacock Premium (with ads)', covers: ['select', 'premium'] },
+        { id: 'paramount-plus', label: 'Paramount+ Essential (with ads)', covers: ['essential'] },
+      ],
+      note: 'Pick one; switch every 90 days on walmart.com.',
+    },
+    notes: 'The streaming pick is its own Peacock or Paramount+ login — set up through walmart.com/plus. Walmart+ & Sam’s Club Plus together: $120/yr since Oct 2026.',
+  },
+
   /* ───────────────────────────── Free with Ads ───────────────────────────── */
 
   {
@@ -734,6 +761,7 @@ export const SHARING = {
   'mubi': { level: 'hassle', note: '1 stream at a time, so one house at a time.' },
   'crunchyroll': { level: 'hassle', note: 'Fan tier is 1 stream; Mega Fan allows 4.' },
   'fandango-at-home': { level: 'open', note: 'A movie library, not a subscription — no home check that we know of. Sign in to the Fandango at Home app with the owner’s login. Or link it to Movies Anywhere, and Movies Anywhere to the family Amazon account, so most of the movies show up right in Prime Video.' },
+  'walmart-plus': { level: 'open', note: 'The free pick is a regular Peacock or Paramount+ login, so it works in every home. Walmart+’s shopping perks are for one household.' },
   'espn': { level: 'open', note: 'No home check today. Disney already enforces on Disney+, so this could tighten next.' },
 };
 
@@ -782,6 +810,7 @@ export const STREAMS = {
   'hallmark-plus':  { count: 2 },
   'pure-flix':      { count: 5, note: 'A few titles allow 3.' },
   'fox-one':        { count: 3, unconfirmed: true },
+  'walmart-plus':   { note: 'The free pick uses that service’s own limit — Peacock and Paramount+ are 3 at once each.' },
   'fandango-at-home': { note: 'Fandango doesn’t publish a limit. Older user reports say the same movie won’t play on 2 screens at once.' },
   'pbs':            { note: 'PBS doesn’t publish a limit.' },
   'plex':           { note: 'No fixed limit — it depends on the owner’s computer and internet.' },

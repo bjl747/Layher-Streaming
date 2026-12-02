@@ -622,11 +622,27 @@ const who = (it) => (it.sub.owner ? accountName(it.sub.owner) : 'no owner set');
 const names = (list) => (list.length < 3 ? list.join(' and ') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
 
 const GROUPS = [
-  { title: 'Consolidate', kinds: ['double', 'included', 'bundle', 'prime'] },
+  { title: 'Consolidate', kinds: ['double', 'included', 'perk', 'bundle', 'prime'] },
   { title: 'Move to Prime', kinds: ['move'] },
   { title: 'Each home needs its own', kinds: ['own', 'hassle'] },
+  { title: 'Memberships with a free streaming pick', kinds: ['member'] },
   { title: 'Already shared', kinds: ['shared'] },
 ];
+
+// A Walmart+-style free streaming pick that covers (or could cover) this.
+function perkText(d, row) {
+  const person = (it) => it.sub.owner || 'someone (no owner set)';
+  const who = [...new Set(d.holders.map(person))];
+  const payers = names([...new Set(d.drop.map(person))]);
+  const tierName = (p) => tierOf(p.svc, p.sub.tierId)?.name || 'a higher plan';
+  let t = d.picked
+    ? `${names(who)}’s ${d.holderSvc.name} already includes ${d.choice.label}, and ${row.svc.name} is also paid for separately (${payers}).`
+    : `${names(who)} ${who.length > 1 ? 'each have' : 'has'} ${d.holderSvc.name} with the free streaming pick not set. Picking ${d.choice.label} could cover ${row.svc.name} (${payers}).`;
+  if (d.stepDown.length) {
+    t += ` Heads up: the free one is ${d.choice.label}, a step down from ${names(d.stepDown.map((p) => `${person(p)}’s ${tierName(p)}`))}.`;
+  }
+  return `${t} The pick is its own login, so every home can use it.`;
+}
 
 // What overlaps, in plain words. Identifies only — it never says whose
 // account to keep; that's the family's call.
@@ -644,9 +660,17 @@ function verdictText(row) {
     t += homes > 1 ? ` One account could cover ${homes === HOUSEHOLDS.length ? 'every home' : homes === 2 ? 'both homes' : `all ${homes} homes`}, if the streams below are enough.` : ' One account could cover it.';
     if (all.some((it) => it.share.viaPrime)) t += ' At least one is already on Prime, where every home can watch it.';
     if (d.keep.share.level === 'hassle') t += ` Catch: ${d.keep.share.note}`;
+    if (v.perk) t += ` Also: ${perkText(v.perk, row)}`;
     return t;
   }
   if (v.kind === 'included') return `${d.note} The separate ${d.svc.name} (${person(d.drop[0])}) overlaps it.`;
+  if (v.kind === 'perk') return perkText(d, row);
+  if (v.kind === 'member') {
+    return row.accounts.map((a) => {
+      const pick = a.svc.perks.choices.find((c) => c.id === a.sub.perk);
+      return `${person(a)}: ${pick ? pick.label : 'free pick not set — tap to choose'}`;
+    }).join(' · ') + '.';
+  }
   if (v.kind === 'bundle') {
     const others = d.drop.filter((it) => it.svc.id !== row.svc.id).map((it) => it.svc.name);
     const label = /bundle|duo|trio/i.test(d.bundle.name) ? d.bundle.name : `${d.bundle.name} bundle`;
@@ -1014,6 +1038,7 @@ function captureSheetInputs() {
   if (val('#f-notes') != null) d.notes = val('#f-notes');
   if (val('#f-renewal') != null) d.renewalDate = val('#f-renewal');
   if (val('#f-cancel-by') != null) d.cancelBy = val('#f-cancel-by');
+  if (val('#f-perk') != null) d.perk = val('#f-perk');
 }
 
 function renderSheet() {
@@ -1123,6 +1148,18 @@ function renderOwnedForm(svc, d) {
         <div class="hint">Leave blank to use the listed price${stickerPrice != null ? ` (${fmtMoney(stickerPrice)}${cycleSuffix})` : ''}. Fill it in if we have a grandfathered or bundle rate.</div>
       </div>
     </div>
+
+    ${svc.perks ? `
+      <div class="card">
+        <div class="field mt-0">
+          <label>${esc(svc.perks.label)}</label>
+          <select id="f-perk">
+            <option value="" ${d.perk ? '' : 'selected'}>Not set / don’t know</option>
+            ${svc.perks.choices.map((c) => `<option value="${esc(c.id)}" ${d.perk === c.id ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
+          </select>
+          <div class="hint">${esc(svc.perks.note)} The Save tab uses this to spot what it already covers.</div>
+        </div>
+      </div>` : ''}
 
     <div class="card">
       <div class="section-title mt-0" style="margin:0 0 0.2rem">Whose is it</div>
@@ -1332,6 +1369,7 @@ async function saveSheet() {
     },
     twofa: d.twofa || '',
     notes: d.notes || '',
+    ...(svc.perks ? { perk: d.perk || '' } : {}),
     // Keep the importTag stamp so a one-time catch-up never overwrites this edit.
     ...(d.importTag ? { importTag: d.importTag } : {}),
   };

@@ -23,7 +23,7 @@ test('imports the Amazon channels onto BJ’s Prime account', async () => {
   assert.equal(store.saved['apple-tv'].customPrice, 14.99);
   assert.equal(store.saved['hbo-max'].tierId, 'premium');
   assert.equal(store.saved['hbo-max'].renewalDate, '2026-12-22');
-  assert.equal(names.length, 20);
+  assert.equal(names.length, 23);
 });
 
 test('adds Danny’s Fandango at Home (old Vudu) library', async () => {
@@ -111,4 +111,13 @@ test('a second run adds nothing', async () => {
   const again = fakeStore();
   await applyImports(again, first.saved, '2026-12-02');
   assert.deepEqual(again.saved, {});
+});
+
+test('three Walmart+ memberships, one per home, none overwriting another', async () => {
+  const store = fakeStore();
+  await applyImports(store, {}, '2026-12-01');
+  const w = Object.entries(store.saved).filter(([id]) => id.startsWith('walmart-plus'));
+  assert.deepEqual(w.map(([, r]) => r.owner).sort(), ['BJ', 'Danny', 'Patty']);
+  assert.equal(new Set(w.map(([id]) => id)).size, 3);
+  for (const [, r] of w) assert.equal(r.perk, '');
 });

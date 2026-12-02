@@ -26,6 +26,7 @@ and Matt & Payton's. The point is one vault that helps the whole family spend le
 | **Price watcher** | Flags a service when its published price no longer matches what we last confirmed — one tap to accept the new price |
 | **Rotation planner** | Mark a service "we rotate this one", set a cancel-by date, and it stays on the home tab until you deal with it |
 | **Save tab** | Every service anyone in the family pays for, one card each, showing which of the 4 homes has it and what to do: consolidate (paid twice, already inside a bigger plan, or cheaper as a bundle), move to Prime, each home needs its own, or already shared. Plus how far Prime's 4 streams stretch |
+| **Walmart+ picks** | Walmart+ includes one free ad-supported service (Peacock Premium or Paramount+ Essential, switchable every 90 days). Each membership records its pick; the Save tab flags paid Peacock/Paramount+ a pick already covers, and offers unset picks for what the family pays for (exact matches first, step-downs called out) |
 | **Sharing badges** | Every service says how it behaves when another house uses the login — shares easily, works with a hassle, or one home only |
 | **More than one account** | A service can be saved once per home ("+ Another home has its own…"), so doubles show up |
 | **Logins** | Username, password (hidden by default), profile PIN, and which phone gets the 2-step code |

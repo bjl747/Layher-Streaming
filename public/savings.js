@@ -78,6 +78,9 @@ export function findSavings(entries, households = HOUSEHOLDS) {
   }
   for (const [svcId, group] of bySvc) {
     if (group.length < 2) continue;
+    // Memberships like Walmart+ are each home's own shopping perks, not a
+    // double — what matters is their free streaming pick (step 2b).
+    if (group[0].svc.perks) continue;
     if (svcId === 'prime-video') {
       // Extra Prime memberships can be about shipping, not video.
       doubles.push({ kind: 'prime', svc: group[0].svc, keep: group[0], drop: group.slice(1), save: 0 });
@@ -127,6 +130,46 @@ export function findSavings(entries, households = HOUSEHOLDS) {
         }
       }
     }
+  }
+
+  // 2b ── A membership's free streaming pick (Walmart+ → Peacock Premium or
+  // Paramount+ Essential). A pick already set covers every paid account of
+  // that service — the pick is its own login, shareable to every home. Picks
+  // not set yet are offered for the services the family pays for, biggest
+  // saving first, one service per unused membership.
+  const holders = items.filter((it) => it.svc.perks);
+  const offers2 = [];
+  for (const holderSvc of [...new Set(holders.map((h) => h.svc))]) {
+    for (const choice of holderSvc.perks.choices) {
+      const paid = items.filter((it) => it.svc.id === choice.id && !cancelled.has(it.rid) && it.cost > 0);
+      if (!paid.length) continue;
+      const mine = holders.filter((h) => h.svc === holderSvc);
+      offers2.push({
+        holderSvc, choice, paid,
+        using: mine.filter((h) => h.sub.perk === choice.id),
+        spare: mine.filter((h) => !h.sub.perk),
+        save: cents(paid.reduce((s, p) => s + p.cost, 0)),
+      });
+    }
+  }
+  const exact = (o) => o.paid.every((p) => o.choice.covers.includes(p.sub.tierId));
+  offers2.sort((a, b) => (Number(b.using.length > 0) - Number(a.using.length > 0))
+    || (Number(exact(b)) - Number(exact(a))) || (b.save - a.save));
+  const spareUsed = new Set();
+  for (const o of offers2) {
+    let by = o.using;
+    if (!by.length) {
+      const free = o.spare.filter((h) => !spareUsed.has(h.rid));
+      if (!free.length) continue;
+      spareUsed.add(free[0].rid);
+      by = free;
+    }
+    o.paid.forEach((p) => cancelled.add(p.rid));
+    doubles.push({
+      kind: 'perk', svc: o.paid[0].svc, keep: by[0], holders: by, picked: o.using.length > 0,
+      choice: o.choice, holderSvc: o.holderSvc, drop: o.paid, save: o.save,
+      stepDown: o.paid.filter((p) => !o.choice.covers.includes(p.sub.tierId)),
+    });
   }
 
   // 3 ── Cheaper as a bundle (best saving first, no account used twice).
@@ -213,12 +256,15 @@ export function findSavings(entries, households = HOUSEHOLDS) {
 //   'own'      blocks other homes, so each home that wants it pays
 //   'hassle'   can be shared, with a catch
 //   'shared'   one account already covers every home
-export const VERDICT_ORDER = ['double', 'included', 'bundle', 'move', 'prime', 'own', 'hassle', 'shared'];
+export const VERDICT_ORDER = ['double', 'included', 'perk', 'bundle', 'move', 'prime', 'own', 'hassle', 'member', 'shared'];
 
 export function familyGrid(entries, households = HOUSEHOLDS) {
   const result = findSavings(entries, households);
-  const dropOf = new Map();   // rid → the finding that touches it (strongest wins below)
-  const note = (rid, d) => { if (!dropOf.has(rid) || d.kind === 'same') dropOf.set(rid, d); };
+  const dropOf = new Map();   // rid → every finding that touches it (strongest wins below)
+  const note = (rid, d) => {
+    if (!dropOf.has(rid)) dropOf.set(rid, []);
+    if (!dropOf.get(rid).includes(d)) dropOf.get(rid).push(d);
+  };
   for (const d of result.doubles) for (const it of d.drop) note(it.rid, d);
   for (const d of result.doubles) if (d.kind === 'same' || d.kind === 'prime') note(d.keep.rid, d);
   const moveOf = new Map(result.moves.map((m) => [m.rid, m]));
@@ -243,15 +289,19 @@ export function familyGrid(entries, households = HOUSEHOLDS) {
     const cost = cents(accounts.reduce((s, a) => s + a.cost, 0));
 
     let verdict = null;
-    const found = accounts.flatMap((a) => (dropOf.get(a.rid) ? [dropOf.get(a.rid)] : []));
-    const rank = { same: 0, included: 1, bundle: 2, prime: 3 };
+    const found = [...new Set(accounts.flatMap((a) => dropOf.get(a.rid) || []))];
+    const rank = { same: 0, included: 1, perk: 2, bundle: 3, prime: 4 };
     const dbl = found.sort((x, y) => rank[x.kind] - rank[y.kind])[0];
+    // A Walmart+ pick can apply on top of a "paid twice" finding.
+    const perkToo = dbl && dbl.kind !== 'perk' ? found.find((f) => f.kind === 'perk') : null;
     const moves = accounts.map((a) => moveOf.get(a.rid)).filter(Boolean);
-    if (dbl && dbl.kind === 'same') verdict = { kind: 'double', save: dbl.save, double: dbl, act: dbl.drop[0] };
+    if (dbl && dbl.kind === 'same') verdict = { kind: 'double', save: cents(dbl.save + (perkToo ? perkToo.save : 0)), double: dbl, perk: perkToo, act: dbl.drop[0] };
     else if (dbl && dbl.kind === 'included') verdict = { kind: 'included', save: dbl.save, double: dbl, act: dbl.drop[0] };
+    else if (dbl && dbl.kind === 'perk') verdict = { kind: 'perk', save: dbl.save, double: dbl, act: dbl.drop[0] };
     else if (dbl && dbl.kind === 'bundle') verdict = { kind: 'bundle', save: dbl.save, double: dbl, act: accounts[0] };
     else if (dbl && dbl.kind === 'prime') verdict = { kind: 'prime', save: 0, double: dbl, act: accounts[0] };
     else if (moves.length) verdict = { kind: 'move', save: cents(moves.reduce((s, m) => s + m.save, 0)), move: moves[0], act: moves[0] };
+    else if (svc.perks) verdict = { kind: 'member', save: 0, act: accounts.find((a) => !a.sub.perk) || accounts[0] };
     else {
       const levels = accounts.map((a) => a.share.level);
       const kind = levels.includes('open') ? 'shared' : levels.includes('home') ? 'own' : 'hassle';
